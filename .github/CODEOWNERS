@@ -1,0 +1,5 @@
+# Security-critical paths (§20.3). A review is requested from the owner
+# below; enforcement is configured in the main ruleset.
+/packages/trajectory/ @Sangam44957
+/infra/runner-images/ @Sangam44957
+/apps/executor/ @Sangam44957

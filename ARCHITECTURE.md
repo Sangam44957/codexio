@@ -26,8 +26,8 @@
 | Field | Value |
 |---|---|
 | Current phase | 0 — Foundations |
-| Current step | 0.7 |
-| Last green commit | e4aee20 |
+| Current step | 0.8 |
+| Last green commit | 75d3ed3 |
 | Open ADRs | — |
 | Blockers | — |
 
@@ -1118,8 +1118,8 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 0.4 | Vitest + first unit test in `packages/config` | Red → green demonstrated | ☑ |
 | 0.5 | `.nvmrc` (pinned), `engines`, `.editorconfig`, `.gitignore` hardening (`.env.*`, keys, coverage), commitlint + git hook | Non-conventional commit message rejected; `git check-ignore .env.local` matches | ☑ |
 | 0.6 | GitHub Actions: install, lint, typecheck, test | PR shows 4 checks; failing test blocks merge | ☑ |
-| 0.7 | CodeQL, gitleaks, dependency review, Dependabot | A planted fake secret on a throwaway branch is blocked | ◐ |
-| 0.8 | Ruleset on `main`, PR template, CODEOWNERS | Direct push to `main` rejected | ☐ |
+| 0.7 | CodeQL, gitleaks, dependency review, Dependabot | A planted fake secret on a throwaway branch is blocked | ☑ |
+| 0.8 | Ruleset on `main`, PR template, CODEOWNERS | Direct push to `main` rejected | ◐ |
 | 0.9 | Docs skeleton: this file, ADR template (`docs/adr/template.md`), threat-model template, ADR-0001/0002/0003 | Files exist; ADRs have status | ☐ |
 
 **Exit:** a PR with a trivial change cannot merge unless every check is green.
@@ -1399,3 +1399,4 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 2026-11-30 | 0.7 | Step 0.5 done: engines + engine-strict, `.editorconfig`, ignore hardening, commitlint + Husky commit-msg hook |
 | 2026-11-30 | 0.8 | Step 0.6 done: CI workflow with install/lint/typecheck/test checks; SHA-pinned actions |
 | 2026-11-30 | 0.9 | Step 0.7 config: CodeQL, gitleaks, dependency review, Dependabot; planted-secret CI proof pending |
+| 2026-11-30 | 0.10 | Step 0.7 verified; Step 0.8: PR template, CODEOWNERS and `main` ruleset spec added; ruleset application pending |
