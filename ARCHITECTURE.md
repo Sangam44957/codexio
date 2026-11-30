@@ -27,7 +27,7 @@
 |---|---|
 | Current phase | 0 — Foundations |
 | Current step | 0.5 |
-| Last green commit | f476806 |
+| Last green commit | e4aee20 |
 | Open ADRs | — |
 | Blockers | — |
 
