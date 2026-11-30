@@ -26,10 +26,10 @@
 | Field | Value |
 |---|---|
 | Current phase | 0 — Foundations |
-| Current step | 0.8 |
-| Last green commit | 75d3ed3 |
-| Open ADRs | — |
-| Blockers | — |
+| Current step | 0.9 |
+| Last green commit | c900624 |
+| Open ADRs | ADR-0001, ADR-0002, ADR-0003 (to be written) |
+| Blockers | Ruleset must be imported manually (Settings → Rules → Rulesets → Import, or `gh api`) |
 
 ### 0.3 Asking for the next step
 
