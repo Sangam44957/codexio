@@ -1118,7 +1118,7 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 0.4 | Vitest + first unit test in `packages/config` | Red → green demonstrated | ☑ |
 | 0.5 | `.nvmrc` (pinned), `engines`, `.editorconfig`, `.gitignore` hardening (`.env.*`, keys, coverage), commitlint + git hook | Non-conventional commit message rejected; `git check-ignore .env.local` matches | ☑ |
 | 0.6 | GitHub Actions: install, lint, typecheck, test | PR shows 4 checks; failing test blocks merge | ☑ |
-| 0.7 | CodeQL, gitleaks, dependency review, Dependabot | A planted fake secret on a throwaway branch is blocked | ☐ |
+| 0.7 | CodeQL, gitleaks, dependency review, Dependabot | A planted fake secret on a throwaway branch is blocked | ◐ |
 | 0.8 | Ruleset on `main`, PR template, CODEOWNERS | Direct push to `main` rejected | ☐ |
 | 0.9 | Docs skeleton: this file, ADR template (`docs/adr/template.md`), threat-model template, ADR-0001/0002/0003 | Files exist; ADRs have status | ☐ |
 
@@ -1398,3 +1398,4 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 2026-11-30 | 0.6 | Step 0.4 done: Vitest 5, `test` script, `packages/config` with first unit test (`envKey`), red → green shown |
 | 2026-11-30 | 0.7 | Step 0.5 done: engines + engine-strict, `.editorconfig`, ignore hardening, commitlint + Husky commit-msg hook |
 | 2026-11-30 | 0.8 | Step 0.6 done: CI workflow with install/lint/typecheck/test checks; SHA-pinned actions |
+| 2026-11-30 | 0.9 | Step 0.7 config: CodeQL, gitleaks, dependency review, Dependabot; planted-secret CI proof pending |
