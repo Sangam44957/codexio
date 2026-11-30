@@ -26,7 +26,7 @@
 | Field | Value |
 |---|---|
 | Current phase | 0 — Foundations |
-| Current step | 0.5 |
+| Current step | 0.7 |
 | Last green commit | e4aee20 |
 | Open ADRs | — |
 | Blockers | — |
@@ -1116,8 +1116,8 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 0.2 | `tsconfig.base.json` with strict flags | `tsc --noEmit` passes; a deliberate type error fails | ☑ |
 | 0.3 | ESLint (flat config, typescript-eslint strict) + Prettier | Lint fails on `any` and unused vars | ☑ |
 | 0.4 | Vitest + first unit test in `packages/config` | Red → green demonstrated | ☑ |
-| 0.5 | `.nvmrc` (pinned), `engines`, `.editorconfig`, `.gitignore` hardening (`.env.*`, keys, coverage), commitlint + git hook | Non-conventional commit message rejected; `git check-ignore .env.local` matches | ◐ |
-| 0.6 | GitHub Actions: install, lint, typecheck, test | PR shows 4 checks; failing test blocks merge | ☐ |
+| 0.5 | `.nvmrc` (pinned), `engines`, `.editorconfig`, `.gitignore` hardening (`.env.*`, keys, coverage), commitlint + git hook | Non-conventional commit message rejected; `git check-ignore .env.local` matches | ☑ |
+| 0.6 | GitHub Actions: install, lint, typecheck, test | PR shows 4 checks; failing test blocks merge | ☑ |
 | 0.7 | CodeQL, gitleaks, dependency review, Dependabot | A planted fake secret on a throwaway branch is blocked | ☐ |
 | 0.8 | Ruleset on `main`, PR template, CODEOWNERS | Direct push to `main` rejected | ☐ |
 | 0.9 | Docs skeleton: this file, ADR template (`docs/adr/template.md`), threat-model template, ADR-0001/0002/0003 | Files exist; ADRs have status | ☐ |
@@ -1396,3 +1396,4 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 2026-11-22 | 0.4 | Doc added to repo; progress synced through step 0.2 |
 | 2026-11-30 | 0.5 | Step 0.3 done: ESLint flat config + Prettier; root `tsconfig.json` added so projectService resolves TS files |
 | 2026-11-30 | 0.6 | Step 0.4 done: Vitest 5, `test` script, `packages/config` with first unit test (`envKey`), red → green shown |
+| 2026-11-30 | 0.7 | Step 0.6 done: CI workflow with install/lint/typecheck/test checks; SHA-pinned actions |
