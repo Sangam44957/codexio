@@ -25,11 +25,11 @@
 
 | Field | Value |
 |---|---|
-| Current phase | 0 — Foundations |
-| Current step | 0.9 |
-| Last green commit | c900624 |
-| Open ADRs | ADR-0001, ADR-0002, ADR-0003 (to be written) |
-| Blockers | Ruleset must be imported manually (Settings → Rules → Rulesets → Import, or `gh api`) |
+| Current phase | 1 — Walking skeleton (auth & rooms) |
+| Current step | 1.0 |
+| Last green commit | ea74f7a |
+| Open ADRs | ADR-0006 (token model) — due by step 1.8 |
+| Blockers | — |
 
 ### 0.3 Asking for the next step
 
@@ -1119,8 +1119,8 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 0.5 | `.nvmrc` (pinned), `engines`, `.editorconfig`, `.gitignore` hardening (`.env.*`, keys, coverage), commitlint + git hook | Non-conventional commit message rejected; `git check-ignore .env.local` matches | ☑ |
 | 0.6 | GitHub Actions: install, lint, typecheck, test | PR shows 4 checks; failing test blocks merge | ☑ |
 | 0.7 | CodeQL, gitleaks, dependency review, Dependabot | A planted fake secret on a throwaway branch is blocked | ☑ |
-| 0.8 | Ruleset on `main`, PR template, CODEOWNERS | Direct push to `main` rejected | ◐ |
-| 0.9 | Docs skeleton: this file, ADR template (`docs/adr/template.md`), threat-model template, ADR-0001/0002/0003 | Files exist; ADRs have status | ☐ |
+| 0.8 | Ruleset on `main`, PR template, CODEOWNERS | Direct push to `main` rejected | ☑ |
+| 0.9 | Docs skeleton: this file, ADR template (`docs/adr/template.md`), threat-model template, ADR-0001/0002/0003 | Files exist; ADRs have status | ☑ |
 
 **Exit:** a PR with a trivial change cannot merge unless every check is green.
 
@@ -1400,3 +1400,4 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 2026-11-30 | 0.8 | Step 0.6 done: CI workflow with install/lint/typecheck/test checks; SHA-pinned actions |
 | 2026-11-30 | 0.9 | Step 0.7 config: CodeQL, gitleaks, dependency review, Dependabot; planted-secret CI proof pending |
 | 2026-11-30 | 0.10 | Step 0.7 verified; Step 0.8: PR template, CODEOWNERS and `main` ruleset spec added; ruleset application pending |
+| 2026-12-01 | 0.11 | Phase 0 closed: ruleset `main-protection` active with 7 required checks; steps 0.8 and 0.9 verified; Phase 0 threat model in PR #17. Step 1.0: `docs/design/lld-api.md` (auth, users, rooms) |
