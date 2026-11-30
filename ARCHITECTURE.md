@@ -26,7 +26,7 @@
 | Field | Value |
 |---|---|
 | Current phase | 0 — Foundations |
-| Current step | 0.3 |
+| Current step | 0.5 |
 | Last green commit | f476806 |
 | Open ADRs | — |
 | Blockers | — |
@@ -1114,8 +1114,8 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 0.1 | Init repo, pnpm workspace, `.gitignore`, first commit pushed to GitHub | `pnpm -v` works; `git log --oneline` shows 1 commit; remote has it | ☑ |
 | 0.1a | SSH commit signing configured; public key uploaded to GitHub as a **Signing key** | GitHub shows *Verified* on every commit; `git verify-commit HEAD` passes locally | ☑ |
 | 0.2 | `tsconfig.base.json` with strict flags | `tsc --noEmit` passes; a deliberate type error fails | ☑ |
-| 0.3 | ESLint (flat config, typescript-eslint strict) + Prettier | Lint fails on `any` and unused vars | ☐ |
-| 0.4 | Vitest + first unit test in `packages/config` | Red → green demonstrated | ☐ |
+| 0.3 | ESLint (flat config, typescript-eslint strict) + Prettier | Lint fails on `any` and unused vars | ☑ |
+| 0.4 | Vitest + first unit test in `packages/config` | Red → green demonstrated | ☑ |
 | 0.5 | `.nvmrc` (pinned), `engines`, `.editorconfig`, `.gitignore` hardening (`.env.*`, keys, coverage), commitlint + git hook | Non-conventional commit message rejected; `git check-ignore .env.local` matches | ◐ |
 | 0.6 | GitHub Actions: install, lint, typecheck, test | PR shows 4 checks; failing test blocks merge | ☐ |
 | 0.7 | CodeQL, gitleaks, dependency review, Dependabot | A planted fake secret on a throwaway branch is blocked | ☐ |
@@ -1395,3 +1395,4 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 2026-11-21 | 0.3 | Progress sync (0.1 done, signing and `.nvmrc` in flight); ADR template renamed to `template.md`; added 0.1a signing step |
 | 2026-11-22 | 0.4 | Doc added to repo; progress synced through step 0.2 |
 | 2026-11-30 | 0.5 | Step 0.3 done: ESLint flat config + Prettier; root `tsconfig.json` added so projectService resolves TS files |
+| 2026-11-30 | 0.6 | Step 0.4 done: Vitest 5, `test` script, `packages/config` with first unit test (`envKey`), red → green shown |
