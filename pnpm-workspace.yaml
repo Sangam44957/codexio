@@ -1,3 +1,7 @@
 packages:
   - 'apps/*'
   - 'packages/*'
+
+# tsx → esbuild needs its postinstall to fetch the platform binary.
+allowBuilds:
+  esbuild: true

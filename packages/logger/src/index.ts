@@ -1,5 +1,7 @@
 import pino, { type DestinationStream, type LevelWithSilent, type Logger } from 'pino';
 
+export type { Logger } from 'pino';
+
 /** Fixed value of the `service` field on every line (§11.3). */
 export const SERVICE_NAME = 'codexio';
 
