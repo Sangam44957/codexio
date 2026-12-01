@@ -1407,3 +1407,4 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 2026-12-01 | 0.11 | Phase 0 closed: ruleset `main-protection` active with 7 required checks; steps 0.8 and 0.9 verified; Phase 0 threat model in PR #17. Step 1.0: `docs/design/lld-api.md` (auth, users, rooms) |
 | 2026-12-01 | 0.12 | Doc review: ADR/template updates; LLD B1/B2/B5 fixes and B3 authorization matrix; pending-invite table; ARCHITECTURE schema/index/step 1.11 synced |
 | 2026-12-01 | 0.13 | Step 1.1: Zod env loader in `@codexio/config`; a missing or misspelled `CODEXIO_*` variable aborts startup with a variable list, never values |
+
