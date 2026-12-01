@@ -2,38 +2,43 @@
 
 | Field | Value |
 |---|---|
-| Scope | Service or phase name |
+| Scope | |
 | Date | YYYY-MM-DD |
 | Author | @handle |
 | Status | Draft \| Reviewed \| Accepted |
+| Related | ARCHITECTURE.md §…, LLD, ADRs |
 
 ## Assets
 
-| Asset | Sensitivity |
-|---|---|
-| | |
+| Asset | Sensitivity | Where it lives |
+|---|---|---|
+
+## Attacker model
+
+Who can reach what (unauthenticated user, malicious candidate, compromised dependency…). See ARCHITECTURE.md §4.2.
 
 ## Trust boundaries
 
-List entry points and the trust level crossing each one (e.g., public internet → API gateway).
+| ID | Crossing | Architecture ref |
+|---|---|---|
+| TB1 | internet → gateway | §14.1 |
 
 ## STRIDE analysis
 
-| # | Threat | Component | Mitigation | Status |
-|---|---|---|---|---|
-| T1 | Spoofing | | | Open |
-| T2 | Tampering | | | Open |
-| T3 | Repudiation | | | Open |
-| T4 | Information disclosure | | | Open |
-| T5 | Denial of service | | | Open |
-| T6 | Elevation of privilege | | | Open |
+One or more rows per category per boundary. Status: Open \| Mitigated \| Accepted.
+
+| # | Boundary | Threat | Component | Mitigation | Verified by | Owner → target step | Status |
+|---|---|---|---|---|---|---|---|
+| T1 | TB1 | Spoofing | | | | | Open |
 
 ## Residual risks
 
-Threats accepted without full mitigation, with rationale.
+| Risk | Rationale | Revisit at |
+|---|---|---|
 
 ## Review checklist
 
 - [ ] All assets listed
-- [ ] Every trust boundary has at least one STRIDE entry
+- [ ] Every trust boundary has ≥ 1 STRIDE entry
 - [ ] Every Open item has an owner and target step
+- [ ] Every Mitigated item names the test that proves it

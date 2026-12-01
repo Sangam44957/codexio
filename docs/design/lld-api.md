@@ -7,7 +7,7 @@
 | Owner | @Sangam44957 |
 | Phase | 1 — Walking skeleton |
 | Scope | `POST /v1/auth/*`, `GET /.well-known/jwks.json`, `GET /v1/me`, `/v1/rooms/*` |
-| Related | ARCHITECTURE.md §0.6, §7.2, §8.2, §9.1, §10.1, §14.3; ADR-0001, ADR-0002, ADR-0003, ADR-0006 (pending) |
+| Related | ARCHITECTURE.md §0.6, §7.2, §8.2, §9.1, §10.1, §14.3; ADR-0001, ADR-0005 (pending), ADR-0008 (pending) |
 
 This is the code-level LLD required by step 1.0. It is written **before** the
 first `api` build step (1.1) and follows the 12-section template in
@@ -41,10 +41,10 @@ Out of scope (defined elsewhere):
 | Email verification, password reset, MFA | Not in the MVP roadmap — open questions §12 |
 | Gateway TLS, rate limiting, headers | §7.1, step 1.9 |
 
-**Owns:** schema `api` (users, refresh tokens, rooms, participants, problems,
-audit log, outbox). **Calls:** Postgres (via PgBouncer), Redis (rate limits from
-1.9, outbox relay from Phase 2), `realtime` internal HTTP (from step 1.10, not
-this scope).
+**Owns:** schema `api` (users, refresh tokens, rooms, participants, room
+invites, audit log, outbox). **Calls:** Postgres (via PgBouncer), Redis (rate limits from 1.9,
+outbox relay from Phase 2), `realtime` internal HTTP (from Phase 3, not this
+scope).
 
 ---
 
@@ -64,7 +64,7 @@ flowchart LR
     AUTH[AuthService]
     USERS[UserService]
     ROOMS[RoomService]
-    PORTS[[ports: UserRepo, TokenRepo, RoomRepo, Clock, PasswordHasher, TokenSigner, AuditSink, OutboxSink]]
+    PORTS[["ports: UserRepo, RefreshTokenRepo, RoomRepo, RateLimiter, Clock, PasswordHasher, TokenSigner, AuditSink, OutboxSink"]]
   end
   subgraph domain
     D[User, Room, RoomParticipant, RoomStatus, errors]
@@ -104,8 +104,8 @@ apps/api/src/
 | Port | Methods (application-facing) | Adapter |
 |---|---|---|
 | `UserRepo` | `insert`, `findByEmail`, `findById`, `setDisabled` | Postgres |
-| `RefreshTokenRepo` | `insertFamily`, `findActiveForUpdate`, `rotate`, `revokeFamily` | Postgres |
-| `RoomRepo` | `createWithOwner`, `listForMember`, `findForMember`, `transition`, `addParticipants` | Postgres |
+| `RefreshTokenRepo` | `insertFamily`, `findActiveForUpdate`, `rotate`, `revokeFamily`, `setFamilyExpiry` | Postgres |
+| `RoomRepo` | `createWithOwner`, `listForMember`, `findForMember`, `transition`, `addParticipants`, `pendingInvites`, `consumeInvites` | Postgres |
 | `PasswordHasher` | `hash`, `verify`, `needsRehash` | argon2id |
 | `TokenSigner` | `signAccess`, `signRoomTicket`, `jwks` | Ed25519 JWT |
 | `Clock` | `now()` | system |
@@ -132,11 +132,13 @@ documents in one transport-level error handler.
   accept `Idempotency-Key`. Until then, room creation is **not** idempotent and
   a retried request creates a second room; auth endpoints are exempt because
   they are naturally retry-safe.
-- Pagination is cursor-based: opaque base64url cursor over `(created_at, id)`,
-  default `limit=20`, max `100`.
+- Pagination is cursor-based: opaque base64url cursor over `id` only (UUIDv7 is
+  time-ordered, so `ORDER BY id DESC` is equivalent and avoids microsecond
+  truncation skipping rows), default `limit=20`, max `100`.
 - Timestamps are ISO 8601 UTC with milliseconds. IDs are UUIDv7 strings.
-- Every response carries `X-Request-Id`; the same value appears in logs and in
-  `problem.instance`.
+- Every response carries `X-Request-Id`; the same value appears in logs and as
+  `request_id` in problem documents. `problem.instance` contains the request
+  path (e.g. `/v1/auth/register`).
 - A non-member request for an existing room is `404 not_found`, never `403`
   (OWASP API1/BOLA, §7.2).
 - Request body cap is 64 KiB in `api` (gateway cap is 1 MiB, §7.1).
@@ -180,7 +182,6 @@ RoomStatus  = 'scheduled' | 'live' | 'ended'
   "problem_id": null,
   "status": "scheduled",
   "version": 1,
-  "owner_id": "01935f6a-...",
   "created_at": "2026-12-01T10:00:00.000Z",
   "started_at": null,
   "ended_at": null,
@@ -198,13 +199,21 @@ RoomStatus  = 'scheduled' | 'live' | 'ended'
       "display_name": "Ada Lovelace",
       "email": "ada@example.com",
       "role": "owner",
-      "joined_at": "2026-12-01T10:00:00.000Z"
+      "added_at": "2026-12-01T10:00:00.000Z"
+    }
+  ],
+  "pending_invites": [
+    {
+      "email": "grace@example.com",
+      "role": "candidate",
+      "added_at": "2026-12-01T10:00:00.000Z"
     }
   ]
 }
 ```
 
-`email` is included only when the caller is the room owner or a global admin.
+`email` and `pending_invites` are included only when the caller is the room
+owner or a global admin.
 
 ### 3.3 Endpoint catalogue
 
@@ -220,8 +229,23 @@ RoomStatus  = 'scheduled' | 'live' | 'ended'
 | `GET /v1/rooms` | Access token | `200 RoomPage` | Rooms the caller belongs to |
 | `GET /v1/rooms/:id` | Room member | `200 RoomDetail` | One room |
 | `POST /v1/rooms/:id/join` | Room member | `200 Ticket` | 30 s single-use WS ticket (implemented 4.2) |
-| `POST /v1/rooms/:id/end` | Owner or admin | `200 RoomDetail` | End the session |
+| `POST /v1/rooms/:id/end` | Owner or admin | `200 RoomDetail` | End the session (step 2.4) |
 | `GET /healthz`, `GET /readyz` | Internal | `200` / `503` | Liveness / readiness (step 1.3–1.4) |
+
+**B3 — authorization matrix for this scope.** This is the §14.3 RBAC table
+applied to the contracts above. The owner is derived from the `owner` row in
+`room_participants`, never from a client field. Every global-admin action on a
+room is written to `audit_log` as `room.admin_access`.
+
+| Action | Admin | Owner (interviewer) | Interviewer, non-owner | Candidate | Observer |
+|---|---|---|---|---|---|
+| Register / login / refresh / logout / `GET /v1/me` | self | self | self | self | self |
+| `POST /v1/rooms` | ✔ | ✔ | ✔ | — | — |
+| `GET /v1/rooms`, `GET /v1/rooms/:id` | ✔ (audited) | ✔ | ✔ if member | ✔ if member | ✔ if member |
+| Invite participants at creation | ✔ (audited) | ✔ | — | — | — |
+| `POST /v1/rooms/:id/join` | ✔ (audited) | ✔ | ✔ if member | ✔ if member | ✔ if member, read-only |
+| `POST /v1/rooms/:id/end` (step 2.4) | ✔ (audited) | ✔ | — | — | — |
+| Manage users / audit log | ✔ | — | — | — | — |
 
 #### `POST /v1/auth/register`
 
@@ -241,8 +265,10 @@ Request:
 - Duplicate email (case-insensitive) → `409 email_taken`.
 - Password is hashed with argon2id; the plaintext is never persisted or logged.
 - No tokens are issued; the client calls `login` next.
+- `Location` header is omitted (it would point at `/v1/me`, the caller's own
+  resource, not the created resource).
 
-Response `201`, `Location: /v1/me`:
+Response `201`:
 
 ```json
 {
@@ -302,7 +328,7 @@ returns `204`. Missing/expired cookie still returns `204` (idempotent).
       "kty": "OKP",
       "crv": "Ed25519",
       "x": "<base64url public key>",
-      "kid": "2026-12",
+      "kid": "ed-2026-12",
       "use": "sig",
       "alg": "EdDSA"
     }
@@ -311,6 +337,13 @@ returns `204`. Missing/expired cookie still returns `204` (idempotent).
 ```
 
 `Cache-Control: public, max-age=300`. Private keys never leave the service.
+During key rotation two `kid` entries appear in the JWKS; the previous key is
+retained for at least one access-token TTL (see ADR-0008, Q8).
+
+Verifiers must reject `alg:none`, any non-EdDSA algorithm, and an unknown
+`kid` (one JWKS refresh is allowed; still unknown → `401 token_invalid`). A
+room ticket must be rejected as an access token and vice versa — the `aud`
+claim is the only separator.
 
 #### `GET /v1/me`
 
@@ -332,18 +365,20 @@ Allowed for global `interviewer` or `admin` (RBAC §14.3). Request:
 
 - `title` 1..120 characters; `language` ∈ `python|javascript`;
   `problem_id` optional UUID that must exist.
-- `participants` is optional (0..8). Each email must resolve to an existing
-  user; unknown email → `422 participant_not_found` and the transaction rolls
-  back. Roles allowed here: `interviewer`, `candidate`, `observer` (`owner`
-  is reserved for the creator).
+- `participants` is optional (0..8). Existing emails become participants;
+  unknown emails become pending invites in `api.room_invites`, converted to
+  participants when that user registers (Q5). An email that is already a
+  participant or invite is a no-op — the response is always `201`, so an
+  interviewer cannot enumerate accounts (B2). Roles allowed here:
+  `interviewer`, `candidate`, `observer` (`owner` is reserved for the creator).
 - The creator is inserted as `owner` **in the same transaction**.
 - Response `201 RoomDetail`; `Location: /v1/rooms/:id`.
 
 #### `GET /v1/rooms?limit=20&cursor=...`
 
 Returns rooms where the caller has a `room_participants` row, ordered
-`created_at DESC, id DESC`. Read from the replica (`eventual`, §8.6); a stale
-list is acceptable, the detail endpoint is strong.
+`id DESC` (UUIDv7 is time-ordered). Until step 2.6 reads go to the primary;
+from step 2.6 reads are eventual (§8.6) and a stale list is acceptable.
 
 ```json
 {
@@ -380,11 +415,12 @@ Member only. Implemented in step 4.2; the contract is fixed here.
   role), `jti`, `iat`, `exp` (30 s). Single use is enforced by `realtime` with
   Redis `SET ticket:<jti> NX EX 30`.
 
-#### `POST /v1/rooms/:id/end`
+#### `POST /v1/rooms/:id/end` _(step 2.4 — requires outbox)_
 
 Owner (any interviewer owner) or global admin. No body. Sets `status='ended'`,
 `ended_at=now()`, `version=version+1`, and appends a `session.ended` outbox row
-in the same transaction. Returns `200 RoomDetail`.
+in the same transaction. Returns `200 RoomDetail`. Joins the join-ticket flow
+at step 4.2.
 
 - Already `ended` → `200` with current state, no write (idempotent).
 - Non-member → `404 not_found`; member without permission → `403 forbidden`.
@@ -403,7 +439,8 @@ in the same transaction. Returns `200 RoomDetail`.
 }
 ```
 
-- EdDSA (Ed25519), TTL 900 s (configurable 600–1800), header `kid`.
+- EdDSA (Ed25519), TTL 900 s (configurable 600–900; cap is 900 to match §14.3's
+  10–15 min window), header `kid`.
 - No email, name or other PII in the token.
 - Every service verifies against JWKS; `api` verifies its own tokens too
   (defence in depth).
@@ -416,7 +453,7 @@ All errors are RFC 9457 problem documents:
 
 ```json
 {
-  "type": "https://codexio.dev/problems/email-taken",
+  "type": "/problems/email-taken",
   "title": "Email already registered",
   "status": 409,
   "code": "email_taken",
@@ -441,8 +478,6 @@ All errors are RFC 9457 problem documents:
 | `forbidden` | 403 | Authenticated but not permitted (e.g. candidate ends room) |
 | `not_found` | 404 | Unknown resource **or** resource the caller cannot see |
 | `email_taken` | 409 | Register with an existing email |
-| `already_participant` | 409 | Participant email already in the room |
-| `participant_not_found` | 422 | Invited email has no account; the room transaction rolls back |
 | `problem_not_found` | 422 | `problem_id` does not exist |
 | `room_ended` | 409 | Join an ended room |
 | `invalid_transition` | 409 | Illegal room state transition |
@@ -493,6 +528,12 @@ owner/admin (add/remove endpoint deferred, §12). `left_at` records a soft
 leave; authorization checks require `left_at IS NULL`. Removing a participant
 never deletes the row. The `owner` row cannot be removed while the room exists.
 
+An invite for an email with no account lives in `api.room_invites`. When that
+email registers (conversion lands with the invite endpoint in Phase 4, Q5),
+registration consumes the invite into a `room_participants` row in the same
+transaction; the invite row is kept with `consumed_at` set for audit. In Phase 1
+pending invites are only visible in `RoomDetail` to the owner/admin.
+
 ### 4.3 Refresh-token lifecycle
 
 ```mermaid
@@ -540,32 +581,24 @@ CREATE TABLE api.users (
 );
 
 CREATE TABLE api.refresh_tokens (
-  id             uuid PRIMARY KEY,
-  user_id        uuid NOT NULL REFERENCES api.users(id) ON DELETE CASCADE,
-  token_hash     bytea NOT NULL UNIQUE,          -- SHA-256 of the opaque token
-  family_id      uuid  NOT NULL,
-  issued_at      timestamptz NOT NULL DEFAULT now(),
-  expires_at     timestamptz NOT NULL,
-  revoked_at     timestamptz,
-  revoked_reason text CHECK (revoked_reason IN
-                   ('rotated','reuse_detected','logout','disabled')),
-  replaced_by    uuid REFERENCES api.refresh_tokens(id)
-);
-
-CREATE TABLE api.problems (
-  id           uuid PRIMARY KEY,
-  statement_md text NOT NULL,
-  test_spec    jsonb NOT NULL DEFAULT '{}'::jsonb,
-  created_by   uuid NOT NULL REFERENCES api.users(id),
-  created_at   timestamptz NOT NULL DEFAULT now()
+  id               uuid PRIMARY KEY,
+  user_id          uuid NOT NULL REFERENCES api.users(id) ON DELETE CASCADE,
+  token_hash       bytea NOT NULL UNIQUE,          -- SHA-256 of the opaque token
+  family_id        uuid  NOT NULL,
+  family_expires_at timestamptz NOT NULL,          -- absolute session ceiling (e.g. 30 days from login)
+  issued_at        timestamptz NOT NULL DEFAULT now(),
+  expires_at       timestamptz NOT NULL,
+  revoked_at       timestamptz,
+  revoked_reason   text CHECK (revoked_reason IN
+                     ('rotated','reuse_detected','logout','disabled')),
+  replaced_by      uuid REFERENCES api.refresh_tokens(id)
 );
 
 CREATE TABLE api.rooms (
   id          uuid PRIMARY KEY,
-  owner_id    uuid NOT NULL REFERENCES api.users(id),
   title       text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 120),
   language    text NOT NULL CHECK (language IN ('python','javascript')),
-  problem_id  uuid REFERENCES api.problems(id),
+  problem_id  uuid,  -- FK to api.problems added in Phase 6 migration
   status      text NOT NULL DEFAULT 'scheduled'
               CHECK (status IN ('scheduled','live','ended')),
   version     integer NOT NULL DEFAULT 1 CHECK (version > 0),
@@ -580,7 +613,7 @@ CREATE TABLE api.room_participants (
   room_id   uuid NOT NULL REFERENCES api.rooms(id) ON DELETE CASCADE,
   user_id   uuid NOT NULL REFERENCES api.users(id) ON DELETE CASCADE,
   role      text NOT NULL CHECK (role IN ('owner','interviewer','candidate','observer')),
-  joined_at timestamptz NOT NULL DEFAULT now(),
+  added_at  timestamptz NOT NULL DEFAULT now(),  -- set at invite/creation time
   left_at   timestamptz,
   PRIMARY KEY (room_id, user_id)
 );
@@ -589,13 +622,22 @@ CREATE TABLE api.room_participants (
 CREATE UNIQUE INDEX room_participants_one_owner
   ON api.room_participants (room_id) WHERE role = 'owner';
 
+CREATE TABLE api.room_invites (
+  room_id     uuid NOT NULL REFERENCES api.rooms(id) ON DELETE CASCADE,
+  email       citext NOT NULL,
+  role        text NOT NULL CHECK (role IN ('interviewer','candidate','observer')),
+  added_at    timestamptz NOT NULL DEFAULT now(),
+  consumed_at timestamptz,   -- set when the invitee registers; row kept for audit
+  PRIMARY KEY (room_id, email)
+);
+
 CREATE TABLE api.audit_log (
   id        bigserial PRIMARY KEY,
   actor_id  uuid REFERENCES api.users(id),
   action    text NOT NULL,
   entity    text NOT NULL,
   entity_id uuid,
-  ip        inet,
+  ip        inet,  -- personal data; retention 90 days per §15
   ts        timestamptz NOT NULL DEFAULT now(),
   meta      jsonb NOT NULL DEFAULT '{}'::jsonb
 );
@@ -612,13 +654,16 @@ CREATE TABLE api.outbox (
 Notes:
 
 - `users.role` is the **global** role; `room_participants.role` is the
-  **per-room** role. A global admin may act on any room; otherwise the room
-  role decides. This resolves the `observer` gap between §8.2 and §14.3
-  (open question Q1).
-- `citext` makes the unique email case-insensitive; the application also
-  low-cases and trims before insert.
-- `rooms.problem_id` requires the `problems` table even though its API lands
-  in Phase 6.
+  **per-room** role. A global admin may act on any room (access is audited);
+  otherwise the room role decides. This resolves the `observer` gap between
+  §8.2 and §14.3 (open question Q1). See B3 note in §3.3 for the full
+  authorization matrix.
+- `citext` is a trusted extension since PG 13; the DB owner (migrator role)
+  can install it without a superuser. Confirmed — closes Q2.
+- `rooms.owner_id` is dropped; the owner is derived from the `owner` row in
+  `room_participants`. The two cannot disagree.
+- `problems` table and `problem_id` FK are deferred to Phase 6. Only `null`
+  is valid in Phase 1; adding the column later is additive.
 - No cross-schema foreign keys (§8.1): `realtime`, `trajectory` and
   `evaluation` reference these IDs by value only.
 
@@ -630,28 +675,32 @@ Notes:
 | `refresh_tokens` | `UNIQUE (token_hash)` | refresh lookup |
 | `refresh_tokens` | `(family_id)` | family revocation |
 | `refresh_tokens` | `(user_id, issued_at DESC)` | disable-user revocation, audit |
-| `rooms` | `(owner_id, created_at DESC)` | owner's rooms (§8.4) |
 | `rooms` | `(id) WHERE status='live'` | active-room lookups (§8.4) |
 | `room_participants` | `(user_id, room_id)` | "my rooms" + authz checks |
 | `room_participants` | `(room_id) WHERE role='owner'` (unique) | exactly one owner |
+| `room_invites` | `(email)` | consume pending invites when a user registers |
 | `audit_log` | BRIN `(ts)` | time-range scans |
 | `audit_log` | `(actor_id, ts)` | per-actor review |
 | `outbox` | `(id) WHERE published_at IS NULL` | relay polling |
 
-The room-list query is a keyset join:
+The room-list query is a keyset join (cursor is the last `id` seen):
 
 ```sql
 SELECT r.*, p.role AS my_role
 FROM api.rooms r
 JOIN api.room_participants p ON p.room_id = r.id
 WHERE p.user_id = $1 AND p.left_at IS NULL
-  AND (r.created_at, r.id) < ($2, $3)   -- omitted on the first page
-ORDER BY r.created_at DESC, r.id DESC
-LIMIT $4;
+  AND r.id < $2   -- omitted on the first page; UUIDv7 preserves time order
+ORDER BY r.id DESC
+LIMIT $3;
 ```
 
+Using `id` as the sole cursor key avoids the microsecond-truncation bug (B1)
+where rows created in the same millisecond could be skipped with a
+`(created_at, id)` cursor encoded at millisecond precision.
+
 Every new index needs `EXPLAIN (ANALYZE, BUFFERS)` before/after in
-`docs/benchmarks/` (§8.4). Step 1.11 benchmarks the owner index at 100k rooms.
+`docs/benchmarks/` (§8.4). Step 1.11 benchmarks the `room_participants (user_id, room_id)` index at 100k rooms.
 
 ### 5.4 Migration order
 
@@ -660,9 +709,9 @@ Every new index needs `EXPLAIN (ANALYZE, BUFFERS)` before/after in
 | 0001 | `extensions_schema` | `citext`, `CREATE SCHEMA api` |
 | 0002 | `users` | `api.users` (step 1.5) |
 | 0003 | `refresh_tokens` | `api.refresh_tokens` |
-| 0004 | `problems` | `api.problems` |
-| 0005 | `rooms` | `api.rooms` + indexes |
-| 0006 | `room_participants` | table, PK, owner unique index, lookup index |
+| 0004 | `rooms` | `api.rooms` + indexes |
+| 0005 | `room_participants` | table, PK, owner unique index, lookup index |
+| 0006 | `room_invites` | table, PK, `(email)` index |
 | 0007 | `audit_log` | table, BRIN and actor indexes |
 | 0008 | `outbox` | table + partial index |
 
@@ -679,16 +728,18 @@ that first needs them, never all at once.
 | Register | single `INSERT` | duplicate email → `23505` → `409 email_taken` |
 | Login | read user, argon2 verify | disabled/renamed account re-checked after verify |
 | Refresh | `BEGIN`; `SELECT … FOR UPDATE` by `token_hash`; rotate; `COMMIT` | two concurrent refreshes: one wins, the loser sees `revoked_at` → reuse path |
-| Create room | `BEGIN`; insert room; insert owner; insert invited participants; audit; `COMMIT` | any failure rolls back the whole room |
+| Create room | `BEGIN`; insert room; insert owner; insert participants **or** `room_invites`; audit; `COMMIT` | duplicate email is a no-op (PK on both tables); any other failure rolls back the whole room |
 | List rooms | single keyset query, replica | none; stale reads accepted |
 | Get room | single query, primary | membership predicate in SQL |
-| Join | `BEGIN`; `UPDATE rooms … WHERE status='scheduled'`; ticket; audit; `COMMIT` | concurrent joins: one performs the transition, others read `live` |
+| Join | `BEGIN`; `SELECT membership + room FOR UPDATE`; ticket; `UPDATE rooms` if scheduled; audit; `COMMIT` | concurrent joins: one performs the transition, others read `live` |
 | End room | `UPDATE … WHERE id=$1 AND status <> 'ended' RETURNING *`; outbox; `COMMIT` | concurrent ends: one writes, the other returns current state |
 
-- Default isolation is `READ COMMITTED`; `SELECT … FOR UPDATE` is used only for
-  refresh rotation (§8.5).
+- Default isolation is `READ COMMITTED`; `SELECT … FOR UPDATE` is used for
+  refresh rotation (§8.5) and join (membership + room lock).
 - Room writes are scoped to one aggregate; there are no cross-room
   transactions.
+- Until step 2.6 there is no replica; all reads (including "eventual" list
+  queries) go to the primary.
 - `api` sets `statement_timeout` (default 5 s) and a bounded pool; a slow query
   fails as `503 service_unavailable` rather than exhausting connections.
 - Optimistic concurrency via `rooms.version` becomes client-visible in Phase 2
@@ -786,16 +837,16 @@ sequenceDiagram
   participant P as Postgres
   C->>A: POST /v1/rooms (Bearer)
   A->>A: RBAC: global role interviewer/admin
-  A->>P: BEGIN; INSERT room; INSERT owner participant; INSERT invited; audit; COMMIT
+  A->>P: BEGIN; INSERT room; INSERT owner; INSERT participants or invites; audit; COMMIT
   A-->>C: 201 RoomDetail
   C->>A: GET /v1/rooms?limit=20
-  A->>P: keyset query on replica (eventual)
+  A->>P: keyset query (primary until step 2.6)
   A-->>C: 200 {items, next_cursor}
 ```
 
-Failure path: an invited email that does not exist → `422` and **no** room row
-(transaction rollback). A replica lag means a new room may be missing from the
-list briefly; the detail endpoint is strong.
+Failure path: an invited email that does not resolve → a `room_invites` row;
+the room is still created and the response is still `201`. A replica lag (from step 2.6) means a new
+room may be missing from the list briefly; the detail endpoint is strong.
 
 ### 7.5 Join (ticket issuance)
 
@@ -864,12 +915,15 @@ Names follow the `CODEXIO_` prefix from `packages/config`.
 | `CODEXIO_DATABASE_URL` | — | **required**; `postgres://` URL |
 | `CODEXIO_REDIS_URL` | — | optional in Phase 1; required from step 2.4 (outbox relay) |
 | `CODEXIO_AUDIT_PEPPER` | — | **required secret**; HMAC pepper for `email_hash` in audit metadata |
-| `CODEXIO_JWT_PRIVATE_KEY_PEM` | — | **required secret**; Ed25519 PKCS#8 PEM |
+| `CODEXIO_JWT_PRIVATE_KEY_PEM` | — | **required secret**; Ed25519 PKCS#8 PEM (current key) |
 | `CODEXIO_JWT_PUBLIC_KEY_PEM` | — | **required**; matching public key |
-| `CODEXIO_JWT_KID` | — | **required**; e.g. `2026-12` |
+| `CODEXIO_JWT_KID` | — | **required**; e.g. `ed-2026-12` |
+| `CODEXIO_JWT_PREV_PRIVATE_KEY_PEM` | — | optional; previous Ed25519 key during rotation |
+| `CODEXIO_JWT_PREV_PUBLIC_KEY_PEM` | — | optional; previous public key |
+| `CODEXIO_JWT_PREV_KID` | — | required when prev key vars are set |
 | `CODEXIO_JWT_ISSUER` | `https://codexio.local` | URL |
 | `CODEXIO_JWT_AUDIENCE` | `codexio-api` | non-empty |
-| `CODEXIO_ACCESS_TOKEN_TTL_SECONDS` | `900` | 600–1800 |
+| `CODEXIO_ACCESS_TOKEN_TTL_SECONDS` | `900` | 600–900 |
 | `CODEXIO_REFRESH_TOKEN_TTL_SECONDS` | `2592000` | 3600–7776000 |
 | `CODEXIO_REFRESH_COOKIE_NAME` | `codexio_refresh` | cookie-safe token |
 | `CODEXIO_REFRESH_COOKIE_SECURE` | `true` | must be `false` only in dev/test |
@@ -882,7 +936,7 @@ Names follow the `CODEXIO_` prefix from `packages/config`.
 | `CODEXIO_DB_POOL_MAX` | `10` | 1–50 |
 | `CODEXIO_DB_STATEMENT_TIMEOUT_MS` | `5000` | 100–30000 |
 | `CODEXIO_LOG_LEVEL` | `info` | pino level |
-| `CODEXIO_TRUST_PROXY` | `true` | boolean; gateway is the only proxy |
+| `CODEXIO_TRUST_PROXY` | `false` | boolean; set to `true` only in Compose/production where the gateway is the sole upstream. Defaulting to `false` prevents `X-Forwarded-For` spoofing if `api` is ever reachable directly |
 | `CODEXIO_OTEL_EXPORTER_OTLP_ENDPOINT` | unset | URL; tracing disabled when unset |
 
 Access/refresh TTLs and argon2 parameters are security parameters: changing
@@ -910,6 +964,7 @@ them is an ADR-level decision once tokens exist in the wild.
 | `api_refresh_reuse_detected_total` | counter | — |
 | `api_room_state_transitions_total` | counter | `from`, `to` |
 | `api_room_participants_total` | counter | `action` (`invited`, `joined`, `left`) |
+| `api_room_invites_total` | counter | `action` (`created`, `consumed`) |
 | `api_db_pool_connections` | gauge | `state` (`idle`, `used`, `waiting`) |
 
 **Logs** (pino JSON): `ts, level, service="api", trace_id, span_id, request_id,
@@ -923,9 +978,9 @@ never the email. Redaction list: `req.headers.authorization`,
 
 **Security audit events** (append-only `audit_log`): `auth.register`,
 `auth.login.succeeded`, `auth.login.failed`, `auth.refresh.reused`,
-`auth.logout`, `room.created`, `room.participant.invited`, `room.ended`.
-Failed-login metadata stores `email_hash` (peppered SHA-256) and IP, never the
-raw email.
+`auth.logout`, `room.created`, `room.participant.invited`, `room.ended`,
+`room.admin_access`. Failed-login metadata stores `email_hash` (peppered
+SHA-256) and IP, never the raw email.
 
 ---
 
@@ -985,12 +1040,16 @@ Postgres/Redis (§14.1).
 
 Additional invariants tested:
 
-- Room creation is atomic: a failed invited-participant insert leaves zero
-  rows.
+- Room creation is atomic: a failed insert leaves neither room nor invite rows.
+- An unknown invited email creates a `room_invites` row and still returns `201`;
+  a duplicate invite is a no-op in both tables.
 - Only one `owner` row per room (partial unique index).
 - `status='ended'` implies `ended_at IS NOT NULL` (CHECK constraint).
-- Non-member responses are byte-identical for "missing" and "not yours".
+- Non-member responses are identical except for `request_id` for "missing" and "not yours".
 - Cursor pagination returns each room exactly once under 100k-room seed.
+- Reject `alg:none`, any non-EdDSA algorithm, and an unknown `kid`.
+- A room ticket must be rejected as an access token and vice versa (only `aud` separates them).
+- Cookie flags (`HttpOnly`, `Secure`, `SameSite=Strict`) and the `X-Codexio-CSRF` header are present and enforced.
 
 ---
 
@@ -999,18 +1058,18 @@ Additional invariants tested:
 | # | Question | Proposed answer | Decide by |
 |---|---|---|---|
 | Q1 | `users.role` CHECK lacks `observer`, but §14.3 has an observer role | Global role stays `interviewer\|candidate\|admin`; `observer` is a **room** role only (implemented above) | 1.10 |
-| Q2 | `citext` needs a superuser to install in some environments | Provision it in the Compose init script; migrator checks and fails with a clear message | 1.5 |
+| Q2 | `citext` needs a superuser to install in some environments | Trusted extension since PG 13; the DB owner (migrator role) can install it. Confirmed — closed. | 1.5 |
 | Q3 | UUIDv7 library (`uuidv7`, `@uuid/…`) and monotonicity guarantee | Pick one in step 1.5; benchmark insert locality only if needed | 1.5 |
 | Q4 | Email verification and password reset | Deferred out of MVP; rate-limit register and document the risk | Phase 7 hardening |
-| Q5 | Participant add/remove after creation | No endpoint yet; add `POST/DELETE /v1/rooms/:id/participants` in Phase 4 with the invite flow | 4.0 |
+| Q5 | Participant add/remove after creation and invite conversion | No endpoint yet; add `POST/DELETE /v1/rooms/:id/participants` in Phase 4 and convert `room_invites` on registration | 4.0 |
 | Q6 | Refresh grace window for concurrent tabs | Strict revoke first; add a ≤ 10 s grace only if real usage shows false positives | 1.8 |
 | Q7 | Account lockout vs deliberate-lockout DoS | Prefer exponential backoff per account + IP limits over hard lockout | 1.7 |
-| Q8 | Signing-key rotation procedure and overlap window | Two `kid`s in JWKS, old key kept ≥ max access-token TTL; document in ADR-0006 | 1.7 |
+| Q8 | Signing-key rotation procedure and overlap window | Two `kid`s in JWKS, old key kept ≥ max access-token TTL; document in ADR-0008 | 1.7 |
 | Q9 | Should room tickets share the access-token key or use a separate key? | Same Ed25519 key, different `aud`; revisit if `realtime` is ever exposed to third parties | 4.2 |
 | Q10 | Problem bank API and `problems.test_spec` shape | Deferred to Phase 6; `problem_id` is nullable until then | 6.0 |
 | Q11 | Rate limiting before Redis exists | In-process token bucket in Phase 1; move to Redis `rl:<scope>:<id>` when `api` runs more than one replica | 2.4 |
 | Q12 | Anyone may self-register as `interviewer` and create rooms | Accepted for the MVP (invite-only pilots); revisit before public launch or add admin approval | Phase 7 |
-| Q13 | The "my rooms" keyset query may still sort after the participants join | Measure in step 1.11; add `rooms (created_at DESC, id DESC)` only if `EXPLAIN` justifies it | 1.11 |
+| Q13 | The "my rooms" keyset query sort order | `ORDER BY r.id DESC` is correct with UUIDv7; no additional index needed unless `EXPLAIN` at step 1.11 shows otherwise | 1.11 |
 
 ---
 

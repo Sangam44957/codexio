@@ -3,16 +3,26 @@
 | Field | Value |
 |---|---|
 | Status | Accepted |
-| Date | 2025-11-22 |
+| Date | 2025-11-08 |
 | Deciders | @Sangam44957 |
+| Related | ARCHITECTURE.md §5.3, §20.1 |
 
 ## Context
 
-Codexio has at least five deployable units (gateway, executor, trajectory, evaluator, web client) plus shared libraries. A monorepo avoids version-skew between internal packages and keeps CI, lint, and type-checking in one place. pnpm workspaces give fast, deduplicated installs with strict hoisting control.
+Codexio has six deployable services (gateway, api, realtime, executor, evaluator, web) plus shared libraries. `packages/trajectory` is a library, not a deployable. A monorepo avoids version-skew between internal packages and keeps CI, lint, and type-checking in one place. pnpm workspaces give fast, deduplicated installs with strict hoisting control.
 
 ## Decision
 
-Use a pnpm workspace monorepo. Source lives under three top-level directories: `packages/` (shared libraries), `apps/` (deployable services), `infra/` (IaC and runner images). Each workspace member has its own `package.json`; the root `package.json` is private and contains only tooling scripts.
+Use a pnpm workspace monorepo. Source lives under `packages/` (shared libraries), `apps/` (deployable services), and `infra/` (IaC and runner images). Additional top-level directories `bench/`, `docs/`, and `.github/` hold benchmarks, documentation, and repository configuration respectively. Each workspace member has its own `package.json`; the root `package.json` is private and contains only tooling scripts.
+
+The **extract-by-pressure rule** governs future splits: a package moves to its own repository only when its release cadence, runtime, or security boundary makes the monorepo a net liability — not speculatively.
+
+## Alternatives considered
+
+| Option | Reason rejected |
+|---|---|
+| Polyrepo (one repo per service) | Cross-package refactors require coordinated PRs; version skew between shared libraries is hard to prevent |
+| Nx monorepo | Adds a build-graph abstraction layer before the project has enough packages to justify it; pnpm workspaces are sufficient |
 
 ## Consequences
 
