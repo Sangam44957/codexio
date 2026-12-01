@@ -26,7 +26,7 @@
 | Field | Value |
 |---|---|
 | Current phase | 1 — Walking skeleton (auth & rooms) |
-| Current step | 1.2 |
+| Current step | 1.1 |
 | Last green commit | ea74f7a |
 | Open ADRs | ADR-0006 (token model) — due by step 1.8 |
 | Blockers | — |
