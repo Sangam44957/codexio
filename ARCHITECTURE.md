@@ -26,8 +26,8 @@
 | Field | Value |
 |---|---|
 | Current phase | 1 — Walking skeleton (auth & rooms) |
-| Current step | 1.1 |
-| Last green commit | ea74f7a |
+| Current step | 1.3 |
+| Last green commit | e7ac50b |
 | Open ADRs | ADR-0006 (token model) — due by step 1.8 |
 | Blockers | — |
 
@@ -1134,11 +1134,10 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 
 | ID | Step | Acceptance check | Status |
 |---|---|---|---|
-| 1.0 | Write and review `docs/design/lld-api.md` for auth, users, rooms (§0.6 template) | PR merged; every endpoint has schemas + error codes; room state machine drawn | ◐ |
-| 1.1 | `packages/config`: Zod env loader | Boot fails with a clear message when `CODEXIO_DATABASE_URL` is missing | ◐ |
-| 1.2 | `packages/logger`: pino JSON + redaction | Log shows `service`, `request_id`; password field is redacted | ☐ |
-| 1.2 | `packages/logger`: pino JSON + redaction | Log shows `service`, `request_id`; password field is redacted | ◐ |
-| 1.3 | `apps/api`: Fastify hello, `/healthz`, graceful shutdown | `curl` returns 200; SIGTERM drains in-flight requests | ☐ |
+| 1.0 | Write and review `docs/design/lld-api.md` for auth, users, rooms (§0.6 template) | PR merged; every endpoint has schemas + error codes; room state machine drawn | ☑ |
+| 1.1 | `packages/config`: Zod env loader | Boot fails with a clear message when `CODEXIO_DATABASE_URL` is missing | ☑ |
+| 1.2 | `packages/logger`: pino JSON + redaction | Log shows `service`, `request_id`; password field is redacted | ☑ |
+| 1.3 | `apps/api`: Fastify hello, `/healthz`, graceful shutdown | `curl` returns 200; SIGTERM drains in-flight requests | ◐ |
 | 1.4 | Compose: Postgres + api; `/readyz` checks DB | Stopping Postgres makes `/readyz` return 503 | ☐ |
 | 1.5 | Migration runner + `users` migration (up/down) | `\d api.users` shows constraints; down then up works | ☐ |
 | 1.6 | `POST /v1/auth/register` (Zod strict, argon2id, unique email) | Duplicate → 409 problem+json; DB holds hash, never the password; SQL-injection payload stored literally | ☐ |
@@ -1409,3 +1408,4 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 2026-12-01 | 0.12 | Doc review: ADR/template updates; LLD B1/B2/B5 fixes and B3 authorization matrix; pending-invite table; ARCHITECTURE schema/index/step 1.11 synced |
 | 2026-12-01 | 0.13 | Step 1.1: Zod env loader in `@codexio/config`; a missing or misspelled `CODEXIO_*` variable aborts startup with a variable list, never values |
 | 2026-12-01 | 0.14 | Step 1.2: `@codexio/logger` pino JSON logger with `service`/`request_id` fields and redaction of passwords, tokens, cookies and source |
+| 2026-12-01 | 0.15 | Steps 1.0–1.2 merged (PRs #18, #19, #20); tracker synced and duplicate 1.2 row removed. Step 1.3: `apps/api` Fastify hello + `/healthz` with request IDs and graceful SIGTERM shutdown |
