@@ -14,9 +14,11 @@
   "dependencies": {
     "@codexio/config": "workspace:*",
     "@codexio/logger": "workspace:*",
-    "fastify": "^5.12.8"
+    "fastify": "^5.12.8",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@types/pg": "^8.23.1",
     "tsx": "^4.23.15"
   }
 }
