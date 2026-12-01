@@ -25,11 +25,11 @@
 
 | Field | Value |
 |---|---|
-| Current phase | 0 — Foundations |
-| Current step | 0.9 |
-| Last green commit | c900624 |
-| Open ADRs | ADR-0001, ADR-0002, ADR-0003 (to be written) |
-| Blockers | Ruleset must be imported manually (Settings → Rules → Rulesets → Import, or `gh api`) |
+| Current phase | 1 — Walking skeleton (auth & rooms) |
+| Current step | 1.0 |
+| Last green commit | ea74f7a |
+| Open ADRs | ADR-0006 (token model) — due by step 1.8 |
+| Blockers | — |
 
 ### 0.3 Asking for the next step
 
@@ -422,10 +422,9 @@ CREATE TABLE api.users (
 
 CREATE TABLE api.rooms (
   id          uuid PRIMARY KEY,
-  owner_id    uuid NOT NULL REFERENCES api.users(id),
   title       text NOT NULL,
   language    text NOT NULL CHECK (language IN ('python','javascript')),
-  problem_id  uuid REFERENCES api.problems(id),
+  problem_id  uuid,            -- FK to api.problems added in Phase 6 (null until then)
   status      text NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled','live','ended')),
   version     integer NOT NULL DEFAULT 1,            -- optimistic concurrency
   created_at  timestamptz NOT NULL DEFAULT now(),
@@ -454,13 +453,18 @@ CREATE TABLE api.runs (
 );
 ```
 
+Ownership is derived from the `owner` row in `room_participants`, so the room
+has no `owner_id` column that can disagree with it. The `problems` table and
+the `problem_id` FK arrive in Phase 6; in Phase 1 `problem_id` is nullable.
+
 Other `api` tables:
 
 | Table | Purpose | Key columns |
 |---|---|---|
-| `room_participants` | Membership and role per room | PK `(room_id, user_id)`, `role`, `joined_at`, `left_at` |
-| `problems` | Problem bank | `statement_md`, `test_spec jsonb`, `created_by` |
-| `refresh_tokens` | Rotating refresh tokens | `token_hash bytea UNIQUE`, `family_id`, `expires_at`, `revoked_at`, `replaced_by` |
+| `room_participants` | Membership and role per room | PK `(room_id, user_id)`, `role`, `added_at`, `left_at` |
+| `room_invites` | Pending invites for emails with no account | PK `(room_id, email)`, `role`, `added_at`, `consumed_at` |
+| `problems` | Problem bank (Phase 6) | `statement_md`, `test_spec jsonb`, `created_by` |
+| `refresh_tokens` | Rotating refresh tokens | `token_hash bytea UNIQUE`, `family_id`, `family_expires_at`, `expires_at`, `revoked_at`, `replaced_by` |
 | `idempotency_keys` | Generic replay store | `(user_id, key)`, `request_hash`, `response jsonb`, `created_at` |
 | `outbox` | Transactional outbox | `stream`, `payload jsonb`, `created_at`, `published_at` |
 | `audit_log` | Security-relevant actions | `actor_id`, `action`, `entity`, `entity_id`, `ip inet`, `ts`, `meta jsonb` |
@@ -481,9 +485,9 @@ Other `api` tables:
 
 | Table | Index | Query it serves |
 |---|---|---|
-| `rooms` | `(owner_id, created_at DESC)` | "My rooms, newest first" |
 | `rooms` | Partial `(id) WHERE status = 'live'` | Active-room lookups |
-| `room_participants` | `(user_id, room_id)` | "Rooms I belong to" and authorization checks |
+| `room_participants` | `(user_id, room_id)` | "Rooms I belong to" (ordered by UUIDv7 `id DESC`) and authorization checks |
+| `room_invites` | `(email)` | Consume pending invites when a user registers |
 | `runs` | `(room_id, created_at DESC)` | Run history |
 | `refresh_tokens` | `UNIQUE (token_hash)`, `(family_id)` | Rotation and reuse detection |
 | `outbox` | Partial `(id) WHERE published_at IS NULL` | Relay polling |
@@ -494,8 +498,8 @@ Rule: no index is added without an `EXPLAIN (ANALYZE, BUFFERS)` before and after
 
 ### 8.5 Transactions & isolation
 
-- Default `READ COMMITTED`. Use `SELECT … FOR UPDATE` only where a race is real (refresh-token rotation).
-- Single-transaction operations: create room + owner participant; request run (run row + outbox row); rotate refresh token.
+- Default `READ COMMITTED`. Use `SELECT … FOR UPDATE` only where a race is real (refresh-token rotation, room join).
+- Single-transaction operations: create room + owner participant/pending invites; request run (run row + outbox row); rotate refresh token.
 - Optimistic concurrency via `version` on mutable aggregates (409 on conflict).
 - **No distributed transactions.** Cross-service consistency uses the transactional outbox + idempotent consumers (effectively-once processing).
 
@@ -1043,7 +1047,7 @@ codexio/
 │  └─ grafana/        dashboards and alerts as code
 ├─ docs/
 │  ├─ adr/            template.md, 0000-bootstrap.md, NNNN-*.md
-│  ├─ threat-models/  one per phase
+│  ├─ threat-model/   one per phase
 │  └─ benchmarks/     ENVIRONMENT.md, raw CSV, charts
 ├─ .github/           workflows/  CODEOWNERS  pull_request_template.md  dependabot.yml
 ├─ ARCHITECTURE.md
@@ -1119,8 +1123,8 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 0.5 | `.nvmrc` (pinned), `engines`, `.editorconfig`, `.gitignore` hardening (`.env.*`, keys, coverage), commitlint + git hook | Non-conventional commit message rejected; `git check-ignore .env.local` matches | ☑ |
 | 0.6 | GitHub Actions: install, lint, typecheck, test | PR shows 4 checks; failing test blocks merge | ☑ |
 | 0.7 | CodeQL, gitleaks, dependency review, Dependabot | A planted fake secret on a throwaway branch is blocked | ☑ |
-| 0.8 | Ruleset on `main`, PR template, CODEOWNERS | Direct push to `main` rejected | ◐ |
-| 0.9 | Docs skeleton: this file, ADR template (`docs/adr/template.md`), threat-model template, ADR-0001/0002/0003 | Files exist; ADRs have status | ☐ |
+| 0.8 | Ruleset on `main`, PR template, CODEOWNERS | Direct push to `main` rejected | ☑ |
+| 0.9 | Docs skeleton: this file, ADR template (`docs/adr/template.md`), threat-model template, ADR-0001/0002/0003 | Files exist; ADRs have status | ☑ |
 
 **Exit:** a PR with a trivial change cannot merge unless every check is green.
 
@@ -1141,7 +1145,7 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 1.8 | Refresh rotation + reuse detection | Replaying an old refresh token revokes the whole family | ☐ |
 | 1.9 | NGINX gateway: routing, local TLS, security headers, `limit_req`, request IDs | 11th request in 1 s → 429; `curl -I` shows headers; api port not published to host | ☐ |
 | 1.10 | AuthZ middleware, RBAC, rooms create/list/get scoped by membership | User B gets 404 on user A's room | ☐ |
-| 1.11 | Seed 100k rooms; add `(owner_id, created_at DESC)` index with before/after `EXPLAIN (ANALYZE, BUFFERS)` | Plan changes from sequential to index scan; output saved in `docs/benchmarks/` | ☐ |
+| 1.11 | Seed 100k rooms; record before/after `EXPLAIN (ANALYZE, BUFFERS)` for the membership list query using `room_participants (user_id, room_id)`, adding an index only if the plan is not an index scan | Plan changes from sequential to index scan; output saved in `docs/benchmarks/` | ☐ |
 | 1.12 | Emit OpenAPI from Zod; add `oasdiff` breaking-change check | CI fails on a deliberate breaking change | ☐ |
 
 **Exit:** register → login → create room → list rooms works through the gateway; ASVS auth items for this scope pass; threat note filed.
@@ -1400,3 +1404,5 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 2026-11-30 | 0.8 | Step 0.6 done: CI workflow with install/lint/typecheck/test checks; SHA-pinned actions |
 | 2026-11-30 | 0.9 | Step 0.7 config: CodeQL, gitleaks, dependency review, Dependabot; planted-secret CI proof pending |
 | 2026-11-30 | 0.10 | Step 0.7 verified; Step 0.8: PR template, CODEOWNERS and `main` ruleset spec added; ruleset application pending |
+| 2026-12-01 | 0.11 | Phase 0 closed: ruleset `main-protection` active with 7 required checks; steps 0.8 and 0.9 verified; Phase 0 threat model in PR #17. Step 1.0: `docs/design/lld-api.md` (auth, users, rooms) |
+| 2026-12-01 | 0.12 | Doc review: ADR/template updates; LLD B1/B2/B5 fixes and B3 authorization matrix; pending-invite table; ARCHITECTURE schema/index/step 1.11 synced |
