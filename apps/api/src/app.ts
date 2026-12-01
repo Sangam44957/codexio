@@ -4,9 +4,12 @@ import { loadEnv, type Env } from '@codexio/config';
 import { createLogger, type Logger } from '@codexio/logger';
 import Fastify, { LogController, type FastifyInstance } from 'fastify';
 
+import { createDbCheck, createDbPool, type DbCheck } from './db.js';
+
 export interface AppOptions {
   readonly env?: Env;
   readonly logger?: Logger;
+  readonly dbCheck?: DbCheck;
 }
 
 /**
@@ -22,8 +25,34 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     logController: new LogController({ requestIdLogLabel: 'request_id' }),
   });
 
+  let check = options.dbCheck;
+  if (check === undefined) {
+    const pool = createDbPool(env, (error) => {
+      logger.warn({ error: error.message }, 'db.pool_error');
+    });
+    app.addHook('onClose', () => pool.end());
+    check = createDbCheck(pool);
+  }
+  const ready = check;
+
   app.get('/', () => ({ hello: 'codexio' }));
   app.get('/healthz', () => ({ status: 'ok' }));
+  app.get('/readyz', async (request, reply) => {
+    if (await ready()) {
+      return { status: 'ok' };
+    }
+
+    reply.code(503).type('application/problem+json');
+    return {
+      type: '/problems/database-unavailable',
+      title: 'Database unavailable',
+      status: 503,
+      code: 'database_unavailable',
+      detail: 'The API cannot reach its database.',
+      instance: '/readyz',
+      request_id: request.id,
+    };
+  });
 
   return app;
 }

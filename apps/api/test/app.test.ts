@@ -10,6 +10,7 @@ import { installGracefulShutdown } from '../src/server.js';
 const env = loadEnv({
   CODEXIO_DATABASE_URL: 'postgres://codexio:codexio@localhost:5432/codexio',
 });
+const dbReady = () => Promise.resolve(true);
 
 function capture(): { stream: { write(message: string): void }; lines: string[] } {
   const lines: string[] = [];
@@ -30,7 +31,7 @@ function parse(line: string): Record<string, unknown> {
 describe('buildApp', () => {
   it('serves hello and healthz with 200', async () => {
     const { stream } = capture();
-    const app = buildApp({ env, logger: createLogger({ destination: stream }) });
+    const app = buildApp({ env, logger: createLogger({ destination: stream }), dbCheck: dbReady });
 
     const hello = await app.inject({ method: 'GET', url: '/' });
     const health = await app.inject({ method: 'GET', url: '/healthz' });
@@ -43,9 +44,45 @@ describe('buildApp', () => {
     await app.close();
   });
 
+  it('reports ready when the database answers', async () => {
+    const { stream } = capture();
+    const app = buildApp({
+      env,
+      logger: createLogger({ destination: stream }),
+      dbCheck: dbReady,
+    });
+
+    const response = await app.inject({ method: 'GET', url: '/readyz' });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ status: 'ok' });
+    await app.close();
+  });
+
+  it('returns 503 problem+json when the database is down', async () => {
+    const { stream } = capture();
+    const app = buildApp({
+      env,
+      logger: createLogger({ destination: stream }),
+      dbCheck: () => Promise.resolve(false),
+    });
+
+    const response = await app.inject({ method: 'GET', url: '/readyz' });
+
+    expect(response.statusCode).toBe(503);
+    expect(response.headers['content-type']).toContain('application/problem+json');
+    expect(response.json()).toMatchObject({
+      type: '/problems/database-unavailable',
+      code: 'database_unavailable',
+      status: 503,
+      instance: '/readyz',
+    });
+    await app.close();
+  });
+
   it('logs service and request_id on each request', async () => {
     const { stream, lines } = capture();
-    const app = buildApp({ env, logger: createLogger({ destination: stream }) });
+    const app = buildApp({ env, logger: createLogger({ destination: stream }), dbCheck: dbReady });
 
     await app.inject({
       method: 'GET',
@@ -62,7 +99,7 @@ describe('buildApp', () => {
 
   it('drains in-flight requests on SIGTERM', async () => {
     const { stream } = capture();
-    const app = buildApp({ env, logger: createLogger({ destination: stream }) });
+    const app = buildApp({ env, logger: createLogger({ destination: stream }), dbCheck: dbReady });
 
     let release: (() => void) | undefined;
     app.get('/slow', async () => {

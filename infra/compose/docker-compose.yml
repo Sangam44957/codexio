@@ -1,0 +1,36 @@
+name: codexio
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: codexio
+      POSTGRES_USER: codexio
+      POSTGRES_PASSWORD: codexio
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U codexio -d codexio']
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  api:
+    image: node:22-alpine
+    working_dir: /app
+    volumes:
+      - ../..:/app
+    command: ['./apps/api/node_modules/.bin/tsx', 'apps/api/src/server.ts']
+    environment:
+      CODEXIO_HOST: 0.0.0.0
+      CODEXIO_PORT: '3000'
+      CODEXIO_DATABASE_URL: postgres://codexio:codexio@postgres:5432/codexio
+    ports:
+      - '3000:3000'
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
