@@ -1137,6 +1137,7 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 1.0 | Write and review `docs/design/lld-api.md` for auth, users, rooms (§0.6 template) | PR merged; every endpoint has schemas + error codes; room state machine drawn | ◐ |
 | 1.1 | `packages/config`: Zod env loader | Boot fails with a clear message when `CODEXIO_DATABASE_URL` is missing | ◐ |
 | 1.2 | `packages/logger`: pino JSON + redaction | Log shows `service`, `request_id`; password field is redacted | ☐ |
+| 1.2 | `packages/logger`: pino JSON + redaction | Log shows `service`, `request_id`; password field is redacted | ◐ |
 | 1.3 | `apps/api`: Fastify hello, `/healthz`, graceful shutdown | `curl` returns 200; SIGTERM drains in-flight requests | ☐ |
 | 1.4 | Compose: Postgres + api; `/readyz` checks DB | Stopping Postgres makes `/readyz` return 503 | ☐ |
 | 1.5 | Migration runner + `users` migration (up/down) | `\d api.users` shows constraints; down then up works | ☐ |
@@ -1407,4 +1408,4 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 2026-12-01 | 0.11 | Phase 0 closed: ruleset `main-protection` active with 7 required checks; steps 0.8 and 0.9 verified; Phase 0 threat model in PR #17. Step 1.0: `docs/design/lld-api.md` (auth, users, rooms) |
 | 2026-12-01 | 0.12 | Doc review: ADR/template updates; LLD B1/B2/B5 fixes and B3 authorization matrix; pending-invite table; ARCHITECTURE schema/index/step 1.11 synced |
 | 2026-12-01 | 0.13 | Step 1.1: Zod env loader in `@codexio/config`; a missing or misspelled `CODEXIO_*` variable aborts startup with a variable list, never values |
-
+| 2026-12-01 | 0.14 | Step 1.2: `@codexio/logger` pino JSON logger with `service`/`request_id` fields and redaction of passwords, tokens, cookies and source |
