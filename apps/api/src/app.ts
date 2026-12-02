@@ -3,13 +3,16 @@ import type { Server } from 'node:http';
 import { loadEnv, type Env } from '@codexio/config';
 import { createLogger, type Logger } from '@codexio/logger';
 import Fastify, { LogController, type FastifyInstance } from 'fastify';
+import type { Pool } from 'pg';
 
 import { createDbCheck, createDbPool, type DbCheck } from './db.js';
+import { registerAuthRoutes } from './transport/http/auth.js';
 
 export interface AppOptions {
   readonly env?: Env;
   readonly logger?: Logger;
   readonly dbCheck?: DbCheck;
+  readonly pool?: Pool;
 }
 
 /**
@@ -26,14 +29,17 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   });
 
   let check = options.dbCheck;
-  if (check === undefined) {
-    const pool = createDbPool(env, (error) => {
+  let pool = options.pool;
+  if (pool === undefined) {
+    const p = createDbPool(env, (error) => {
       logger.warn({ error: error.message }, 'db.pool_error');
     });
-    app.addHook('onClose', () => pool.end());
-    check = createDbCheck(pool);
+    app.addHook('onClose', () => p.end());
+    check ??= createDbCheck(p);
+    pool = p;
   }
-  const ready = check;
+  const ready = check ?? createDbCheck(pool);
+  registerAuthRoutes(app, pool);
 
   app.get('/', () => ({ hello: 'codexio' }));
   app.get('/healthz', () => ({ status: 'ok' }));
