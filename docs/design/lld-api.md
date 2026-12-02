@@ -309,7 +309,7 @@ csrf_failed`.
 
 Response `200`: same shape as login, with a new refresh cookie.
 
-- Token is looked up by SHA-256 hash, locked `FOR UPDATE`, and rotated.
+- The API looks up the SHA-256 hash, locks the family row, then reads the current token state and rotates it.
 - Replaying an already-rotated token → `401 refresh_reused`; the **entire
   family** is revoked and the cookie is cleared.
 - Expired/unknown token → `401 refresh_invalid`.
@@ -539,10 +539,10 @@ pending invites are only visible in `RoomDetail` to the owner/admin.
 ```mermaid
 stateDiagram-v2
   [*] --> active: login / register+login
-  active --> rotated: refresh (replaced_by set)
+  active --> rotated: refresh (rotated_at set)
   active --> revoked: logout / admin disable
   rotated --> reuse: old token presented again
-  reuse --> revoked_family: revoke all rows in family
+  reuse --> revoked_family: mark family revoked
   active --> expired: expires_at < now()
 ```
 
@@ -580,19 +580,26 @@ CREATE TABLE api.users (
   disabled_at   timestamptz
 );
 
-CREATE TABLE api.refresh_tokens (
-  id               uuid PRIMARY KEY,
-  user_id          uuid NOT NULL REFERENCES api.users(id) ON DELETE CASCADE,
-  token_hash       bytea NOT NULL UNIQUE,          -- SHA-256 of the opaque token
-  family_id        uuid  NOT NULL,
-  family_expires_at timestamptz NOT NULL,          -- absolute session ceiling (e.g. 30 days from login)
-  issued_at        timestamptz NOT NULL DEFAULT now(),
-  expires_at       timestamptz NOT NULL,
-  revoked_at       timestamptz,
-  revoked_reason   text CHECK (revoked_reason IN
-                     ('rotated','reuse_detected','logout','disabled')),
-  replaced_by      uuid REFERENCES api.refresh_tokens(id)
+CREATE TABLE api.refresh_token_families (
+  id             uuid PRIMARY KEY,
+  user_id        uuid NOT NULL REFERENCES api.users(id) ON DELETE CASCADE,
+  expires_at     timestamptz NOT NULL,
+  revoked_at     timestamptz,
+  revoked_reason text CHECK (revoked_reason IN ('reuse_detected', 'logout', 'disabled')),
+  CHECK ((revoked_at IS NULL) = (revoked_reason IS NULL))
 );
+
+CREATE INDEX refresh_token_families_user_id_idx ON api.refresh_token_families (user_id);
+
+CREATE TABLE api.refresh_tokens (
+  token_hash bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),
+  family_id  uuid NOT NULL REFERENCES api.refresh_token_families(id) ON DELETE CASCADE,
+  rotated_at timestamptz
+);
+
+CREATE INDEX refresh_tokens_family_id_idx ON api.refresh_tokens (family_id);
+CREATE UNIQUE INDEX refresh_tokens_one_current_per_family
+  ON api.refresh_tokens (family_id) WHERE rotated_at IS NULL;
 
 CREATE TABLE api.rooms (
   id          uuid PRIMARY KEY,
@@ -673,8 +680,8 @@ Notes:
 |---|---|---|
 | `users` | `UNIQUE (email)` (implicit) | login lookup, duplicate detection |
 | `refresh_tokens` | `UNIQUE (token_hash)` | refresh lookup |
-| `refresh_tokens` | `(family_id)` | family revocation |
-| `refresh_tokens` | `(user_id, issued_at DESC)` | disable-user revocation, audit |
+| `refresh_tokens` | `(family_id)`, unique current token per family | family lookup and single-use rotation |
+| `refresh_token_families` | `(user_id)` | account lookup and cascading deletion |
 | `rooms` | `(id) WHERE status='live'` | active-room lookups (§8.4) |
 | `room_participants` | `(user_id, room_id)` | "my rooms" + authz checks |
 | `room_participants` | `(room_id) WHERE role='owner'` (unique) | exactly one owner |
@@ -708,7 +715,7 @@ Every new index needs `EXPLAIN (ANALYZE, BUFFERS)` before/after in
 |---|---|---|
 | 0001 | `extensions_schema` | `citext`, `CREATE SCHEMA api` |
 | 0002 | `users` | `api.users` (step 1.5) |
-| 0003 | `refresh_tokens` | `api.refresh_tokens` |
+| 0003 | `refresh_tokens` | Refresh families and token hashes |
 | 0004 | `rooms` | `api.rooms` + indexes |
 | 0005 | `room_participants` | table, PK, owner unique index, lookup index |
 | 0006 | `room_invites` | table, PK, `(email)` index |
@@ -727,7 +734,7 @@ that first needs them, never all at once.
 |---|---|---|
 | Register | single `INSERT` | duplicate email → `23505` → `409 email_taken` |
 | Login | read user, argon2 verify | disabled/renamed account re-checked after verify |
-| Refresh | `BEGIN`; `SELECT … FOR UPDATE` by `token_hash`; rotate; `COMMIT` | two concurrent refreshes: one wins, the loser sees `revoked_at` → reuse path |
+| Refresh | `BEGIN`; `SELECT … FOR UPDATE` on family; reread token state; rotate; `COMMIT` | two concurrent refreshes: one wins, the loser sees `rotated_at` → reuse path |
 | Create room | `BEGIN`; insert room; insert owner; insert participants **or** `room_invites`; audit; `COMMIT` | duplicate email is a no-op (PK on both tables); any other failure rolls back the whole room |
 | List rooms | single keyset query, replica | none; stale reads accepted |
 | Get room | single query, primary | membership predicate in SQL |
@@ -813,15 +820,15 @@ sequenceDiagram
   participant P as Postgres
   C->>A: POST /v1/auth/refresh (cookie + X-Codexio-CSRF)
   A->>A: check CSRF header
-  A->>P: BEGIN; SELECT token FOR UPDATE (hash)
-  alt unknown or expired
+  A->>P: BEGIN; lock family by token hash, read token state
+  alt unknown, expired, or revoked family
     A-->>C: 401 refresh_invalid; clear cookie
-  else already revoked
-    A->>P: UPDATE family SET revoked_reason='reuse_detected'
-    A->>P: COMMIT; INSERT audit
+  else rotated token in active family
+    A->>P: mark family revoked for reuse
+    A->>P: COMMIT; log reuse event
     A-->>C: 401 refresh_reused; clear cookie
   else active
-    A->>P: INSERT new token; UPDATE old SET revoked_at, replaced_by
+    A->>P: mark old token rotated; INSERT new token
     A->>P: COMMIT
     A-->>C: 200 new access token + rotated cookie
   end
@@ -1030,7 +1037,7 @@ Postgres/Redis (§14.1).
 | 1.5 | `\d api.users` shows constraints; down then up works | Migration integration: apply, inspect catalog, roll back, re-apply |
 | 1.6 | Duplicate → 409; DB holds hash; SQL-injection payload stored literally | Integration: register twice; assert `password_hash` prefix `$argon2id$`; insert `'; DROP TABLE`-style display name and read it back |
 | 1.7 | Token verifies against JWKS; expired token → 401 | Unit: sign/verify; integration: fetch JWKS, verify; fake clock past `exp` |
-| 1.8 | Replaying an old refresh token revokes the family | Integration: rotate, replay old, assert all family rows revoked and `401 refresh_reused` |
+| 1.8 | Replaying an old refresh token revokes the family | Integration: rotate, replay old, assert descendants rejected and independent login valid and `401 refresh_reused` |
 | 1.9 | 11th request/s → 429; headers present; api port not published | Gateway e2e via Compose |
 | 1.10 | User B gets 404 on user A's room | Integration: two users, assert 404 on get/join/end |
 | 1.11 | Plan changes from sequential to index scan at 100k rooms | Benchmark: `EXPLAIN (ANALYZE, BUFFERS)` before/after in `docs/benchmarks/` |

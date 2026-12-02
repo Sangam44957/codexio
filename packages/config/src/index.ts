@@ -19,17 +19,41 @@ const postgresUrl = z
  * needs it, so a missing or misspelled value fails at startup instead of at the
  * first request. Values are never included in validation errors.
  */
-export const envSchema = z.strictObject({
-  [envKey('NODE_ENV')]: z.enum(['development', 'test', 'production']).default('development'),
-  [envKey('HOST')]: z.string().min(1).default('0.0.0.0'),
-  [envKey('PORT')]: z.coerce.number().int().min(1).max(65_535).default(3000),
-  [envKey('DATABASE_URL')]: postgresUrl,
-  [envKey('REDIS_URL')]: z.url().optional(),
-  [envKey('LOG_LEVEL')]: z
-    .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
-    .default('info'),
-  [envKey('OTEL_EXPORTER_OTLP_ENDPOINT')]: z.url().optional(),
-});
+export const envSchema = z
+  .strictObject({
+    [envKey('NODE_ENV')]: z.enum(['development', 'test', 'production']).default('development'),
+    [envKey('HOST')]: z.string().min(1).default('0.0.0.0'),
+    [envKey('PORT')]: z.coerce.number().int().min(1).max(65_535).default(3000),
+    [envKey('DATABASE_URL')]: postgresUrl,
+    [envKey('REFRESH_TOKEN_TTL_SECONDS')]: z.coerce
+      .number()
+      .int()
+      .min(3600)
+      .max(7776000)
+      .default(2592000),
+    [envKey('REFRESH_COOKIE_NAME')]: z
+      .string()
+      .regex(/^[A-Za-z][A-Za-z0-9_-]*$/)
+      .default('codexio_refresh'),
+    [envKey('REFRESH_COOKIE_SECURE')]: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
+    [envKey('REDIS_URL')]: z.url().optional(),
+    [envKey('LOG_LEVEL')]: z
+      .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+      .default('info'),
+    [envKey('OTEL_EXPORTER_OTLP_ENDPOINT')]: z.url().optional(),
+  })
+  .superRefine((env, context) => {
+    if (env.CODEXIO_NODE_ENV === 'production' && !env.CODEXIO_REFRESH_COOKIE_SECURE) {
+      context.addIssue({
+        code: 'custom',
+        path: [envKey('REFRESH_COOKIE_SECURE')],
+        message: 'must be true in production',
+      });
+    }
+  });
 
 export type Env = z.infer<typeof envSchema>;
 

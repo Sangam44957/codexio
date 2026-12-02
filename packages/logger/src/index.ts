@@ -39,6 +39,9 @@ const SECRET_CONTAINERS = [
 export const REDACT_PATHS: readonly string[] = [
   ...SECRET_KEYS.flatMap((key) => [key, `*.${key}`]),
   ...SECRET_CONTAINERS.flatMap((container) => SECRET_KEYS.map((key) => `${container}.${key}`)),
+  '["set-cookie"]',
+  'headers["set-cookie"]',
+  'res.headers["set-cookie"]',
 ];
 
 export interface LoggerOptions {

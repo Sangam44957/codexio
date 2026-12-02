@@ -42,7 +42,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   }
   const ready = check ?? createDbCheck(pool);
   const tokens = options.tokens ?? createAccessTokenService();
-  registerAuthRoutes(app, pool, tokens);
+  registerAuthRoutes(app, pool, tokens, env);
 
   app.get('/', () => ({ hello: 'codexio' }));
   app.get('/healthz', () => ({ status: 'ok' }));

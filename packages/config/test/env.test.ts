@@ -30,6 +30,15 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ ...validEnv, PATH: '/usr/bin' })).not.toThrow();
   });
 
+  it('defaults refresh cookies to secure and allows local HTTP only outside production', () => {
+    const localHttp = { ...validEnv, CODEXIO_REFRESH_COOKIE_SECURE: 'false' };
+    expect(loadEnv(validEnv).CODEXIO_REFRESH_COOKIE_SECURE).toBe(true);
+    expect(loadEnv(localHttp).CODEXIO_REFRESH_COOKIE_SECURE).toBe(false);
+    expect(() => loadEnv({ ...localHttp, CODEXIO_NODE_ENV: 'production' })).toThrow(
+      /CODEXIO_REFRESH_COOKIE_SECURE.*must be true in production/,
+    );
+  });
+
   it('refuses to start and names DATABASE_URL when it is missing', () => {
     expect(() => loadEnv({})).toThrow(EnvValidationError);
     expect(() => loadEnv({})).toThrow(/CODEXIO_DATABASE_URL/);

@@ -26,9 +26,9 @@
 | Field | Value |
 |---|---|
 | Current phase | 1 — Walking skeleton (auth & rooms) |
-| Current step | 1.7 |
+| Current step | 1.8 |
 | Last green commit | b502a52 |
-| Open ADRs | ADR-0006 (token model) — due by step 1.8 |
+| Open ADRs | ADR-0006 (token model) — proposed for review |
 | Blockers | — |
 
 ### 0.3 Asking for the next step
@@ -464,7 +464,8 @@ Other `api` tables:
 | `room_participants` | Membership and role per room | PK `(room_id, user_id)`, `role`, `added_at`, `left_at` |
 | `room_invites` | Pending invites for emails with no account | PK `(room_id, email)`, `role`, `added_at`, `consumed_at` |
 | `problems` | Problem bank (Phase 6) | `statement_md`, `test_spec jsonb`, `created_by` |
-| `refresh_tokens` | Rotating refresh tokens | `token_hash bytea UNIQUE`, `family_id`, `family_expires_at`, `expires_at`, `revoked_at`, `replaced_by` |
+| `refresh_token_families` | One session per login | `user_id`, absolute `expires_at`, `revoked_at`, `revoked_reason` |
+| `refresh_tokens` | Rotating refresh tokens | `token_hash bytea PRIMARY KEY`, `family_id`, `rotated_at` |
 | `idempotency_keys` | Generic replay store | `(user_id, key)`, `request_hash`, `response jsonb`, `created_at` |
 | `outbox` | Transactional outbox | `stream`, `payload jsonb`, `created_at`, `published_at` |
 | `audit_log` | Security-relevant actions | `actor_id`, `action`, `entity`, `entity_id`, `ip inet`, `ts`, `meta jsonb` |
@@ -1142,7 +1143,7 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 1.5 | Migration runner + `users` migration (up/down) | `\d api.users` shows constraints; down then up works | ◐ |
 | 1.6 | `POST /v1/auth/register` (Zod strict, argon2id, unique email) | Duplicate → 409 problem+json; DB holds hash, never the password; SQL-injection payload stored literally | ◐ |
 | 1.7 | Login + EdDSA access JWT + JWKS endpoint | Token verifies against JWKS; expired token → 401 | ◐ |
-| 1.8 | Refresh rotation + reuse detection | Replaying an old refresh token revokes the whole family | ☐ |
+| 1.8 | Refresh rotation + reuse detection | Replaying an old refresh token revokes the whole family | ◐ |
 | 1.9 | NGINX gateway: routing, local TLS, security headers, `limit_req`, request IDs | 11th request in 1 s → 429; `curl -I` shows headers; api port not published to host | ☐ |
 | 1.10 | AuthZ middleware, RBAC, rooms create/list/get scoped by membership | User B gets 404 on user A's room | ☐ |
 | 1.11 | Seed 100k rooms; record before/after `EXPLAIN (ANALYZE, BUFFERS)` for the membership list query using `room_participants (user_id, room_id)`, adding an index only if the plan is not an index scan | Plan changes from sequential to index scan; output saved in `docs/benchmarks/` | ☐ |

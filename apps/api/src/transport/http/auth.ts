@@ -1,3 +1,4 @@
+import type { Env } from '@codexio/config';
 import argon2 from 'argon2';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { uuidv7 } from 'uuidv7';
@@ -12,6 +13,18 @@ import {
   type AccessTokenService,
   type UserRole,
 } from '../../infrastructure/jwt.js';
+import {
+  endRefreshSession,
+  rotateRefreshSession,
+  startRefreshSession,
+} from '../../infrastructure/refresh-sessions.js';
+
+type RefreshConfig = Pick<
+  Env,
+  | 'CODEXIO_REFRESH_TOKEN_TTL_SECONDS'
+  | 'CODEXIO_REFRESH_COOKIE_NAME'
+  | 'CODEXIO_REFRESH_COOKIE_SECURE'
+>;
 
 const ARGON2_OPTIONS = {
   type: argon2.argon2id,
@@ -110,10 +123,63 @@ function bearerToken(header: string | undefined): string | undefined {
   return /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i.exec(header)?.[1];
 }
 
+function readRefreshCookie(header: string | undefined, name: string): string | undefined {
+  const prefix = `${name}=`;
+  const matches = header
+    ?.split(';')
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(prefix));
+  const value = matches?.length === 1 ? matches[0]?.slice(prefix.length) : undefined;
+  return value !== undefined && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : undefined;
+}
+
+function writeRefreshCookie(
+  reply: FastifyReply,
+  config: RefreshConfig,
+  value: string,
+  maxAge: number,
+): void {
+  const secure = config.CODEXIO_REFRESH_COOKIE_SECURE ? '; Secure' : '';
+  reply.header(
+    'set-cookie',
+    `${config.CODEXIO_REFRESH_COOKIE_NAME}=${value}; Path=/v1/auth; Max-Age=${String(maxAge)}; HttpOnly; SameSite=Strict${secure}`,
+  );
+}
+
+function accessResponse(accessToken: string) {
+  return { access_token: accessToken, token_type: 'Bearer', expires_in: ACCESS_TOKEN_TTL_SECONDS };
+}
+
+function invalidCredentials(request: FastifyRequest, reply: FastifyReply) {
+  return problem(request, reply, {
+    type: '/problems/invalid-credentials',
+    title: 'Invalid credentials',
+    status: 401,
+    code: 'invalid_credentials',
+    detail: 'The email or password is incorrect.',
+  });
+}
+
+async function guardRefresh(request: FastifyRequest, reply: FastifyReply) {
+  reply.header('cache-control', 'no-store');
+  if (request.headers['x-codexio-csrf'] !== '1') {
+    return reply.send(
+      problem(request, reply, {
+        type: '/problems/csrf-failed',
+        title: 'CSRF check failed',
+        status: 403,
+        code: 'csrf_failed',
+        detail: 'The X-Codexio-CSRF header must be set to 1.',
+      }),
+    );
+  }
+}
+
 export function registerAuthRoutes(
   app: FastifyInstance,
   pool: Pool,
   tokens: AccessTokenService,
+  config: RefreshConfig,
 ): void {
   app.post('/v1/auth/register', async (request, reply) => {
     const parsed = registerBody.safeParse(request.body);
@@ -155,6 +221,7 @@ export function registerAuthRoutes(
   });
 
   app.post('/v1/auth/login', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
     const parsed = loginBody.safeParse(request.body);
     if (!parsed.success) {
       return validationProblem(request, reply, parsed.error.issues);
@@ -169,26 +236,12 @@ export function registerAuthRoutes(
     );
     const user = rows[0];
 
-    if (user === undefined) {
-      await argon2.verify(DUMMY_PASSWORD_HASH, password);
-      return problem(request, reply, {
-        type: '/problems/invalid-credentials',
-        title: 'Invalid credentials',
-        status: 401,
-        code: 'invalid_credentials',
-        detail: 'The email or password is incorrect.',
-      });
-    }
-
-    const passwordMatches = await argon2.verify(user.password_hash, password);
-    if (!passwordMatches) {
-      return problem(request, reply, {
-        type: '/problems/invalid-credentials',
-        title: 'Invalid credentials',
-        status: 401,
-        code: 'invalid_credentials',
-        detail: 'The email or password is incorrect.',
-      });
+    const passwordMatches = await argon2.verify(
+      user?.password_hash ?? DUMMY_PASSWORD_HASH,
+      password,
+    );
+    if (user === undefined || !passwordMatches) {
+      return invalidCredentials(request, reply);
     }
 
     if (user.disabled_at !== null) {
@@ -201,17 +254,57 @@ export function registerAuthRoutes(
       });
     }
 
-    const access_token = await tokens.signAccess({
+    const accessToken = await tokens.signAccess({
       sub: user.id,
       email: user.email,
       role: user.role,
     });
 
-    return {
-      access_token,
-      token_type: 'Bearer',
-      expires_in: ACCESS_TOKEN_TTL_SECONDS,
-    };
+    const ttl = config.CODEXIO_REFRESH_TOKEN_TTL_SECONDS;
+    const refreshToken = await startRefreshSession(pool, user.id, user.password_hash, ttl);
+    if (refreshToken === undefined) {
+      return invalidCredentials(request, reply);
+    }
+    writeRefreshCookie(reply, config, refreshToken, ttl);
+    return accessResponse(accessToken);
+  });
+
+  app.post('/v1/auth/refresh', { onRequest: guardRefresh }, async (request, reply) => {
+    const token = readRefreshCookie(request.headers.cookie, config.CODEXIO_REFRESH_COOKIE_NAME);
+    const rotation =
+      token === undefined ? undefined : await rotateRefreshSession(pool, token, tokens);
+    if (rotation?.status === 'rotated') {
+      writeRefreshCookie(reply, config, rotation.refreshToken, rotation.maxAge);
+      return accessResponse(rotation.accessToken);
+    }
+
+    writeRefreshCookie(reply, config, '', 0);
+    if (rotation?.status === 'reused') {
+      request.log.warn('auth.refresh.reused');
+      return problem(request, reply, {
+        type: '/problems/refresh-reused',
+        title: 'Refresh token reused',
+        status: 401,
+        code: 'refresh_reused',
+        detail: 'The session has been revoked.',
+      });
+    }
+    return problem(request, reply, {
+      type: '/problems/refresh-invalid',
+      title: 'Invalid refresh token',
+      status: 401,
+      code: 'refresh_invalid',
+      detail: 'A valid refresh token is required.',
+    });
+  });
+
+  app.post('/v1/auth/logout', { onRequest: guardRefresh }, async (request, reply) => {
+    const token = readRefreshCookie(request.headers.cookie, config.CODEXIO_REFRESH_COOKIE_NAME);
+    if (token !== undefined) {
+      await endRefreshSession(pool, token);
+    }
+    writeRefreshCookie(reply, config, '', 0);
+    return reply.code(204).send();
   });
 
   app.get('/.well-known/jwks.json', async (_request, reply) => {

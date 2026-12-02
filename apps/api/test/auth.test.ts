@@ -109,7 +109,9 @@ describe('access tokens', () => {
 describe('auth routes', () => {
   it('logs in and returns an access token that verifies through JWKS', async () => {
     const { pool, query } = fakePool();
-    query.mockResolvedValueOnce({ rows: [user] });
+    query
+      .mockResolvedValueOnce({ rows: [user] })
+      .mockResolvedValueOnce({ rows: [{ family_id: 'id' }] });
     const tokens = createAccessTokenService();
     const app = testApp(pool, tokens);
 
@@ -120,6 +122,10 @@ describe('auth routes', () => {
     });
 
     expect(login.statusCode).toBe(200);
+    expect(login.headers['cache-control']).toBe('no-store');
+    expect(login.headers['set-cookie']).toMatch(
+      /^codexio_refresh=[\w-]{43}; .*HttpOnly; SameSite=Strict; Secure$/,
+    );
     const body = login.json<{
       access_token: string;
       token_type: string;
