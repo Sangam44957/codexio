@@ -181,7 +181,23 @@ export function registerAuthRoutes(
   tokens: AccessTokenService,
   config: RefreshConfig,
 ): void {
-  app.post('/v1/auth/register', async (request, reply) => {
+  // Each auth write route gets its own per-IP budget.
+  const configWithRateLimit = { rateLimit: {} };
+  app.setErrorHandler<Error & { statusCode?: number }>((error, request, reply) => {
+    if (error.statusCode !== 429) throw error;
+    reply.header('cache-control', 'no-store');
+    return reply.send(
+      problem(request, reply, {
+        type: '/problems/rate-limited',
+        title: 'Too many requests',
+        status: 429,
+        code: 'rate_limited',
+        detail: 'Retry after the interval in the Retry-After header.',
+      }),
+    );
+  });
+
+  app.post('/v1/auth/register', { config: configWithRateLimit }, async (request, reply) => {
     const parsed = registerBody.safeParse(request.body);
     if (!parsed.success) {
       return validationProblem(request, reply, parsed.error.issues);
@@ -220,7 +236,7 @@ export function registerAuthRoutes(
     }
   });
 
-  app.post('/v1/auth/login', async (request, reply) => {
+  app.post('/v1/auth/login', { config: configWithRateLimit }, async (request, reply) => {
     reply.header('cache-control', 'no-store');
     const parsed = loginBody.safeParse(request.body);
     if (!parsed.success) {
@@ -269,43 +285,51 @@ export function registerAuthRoutes(
     return accessResponse(accessToken);
   });
 
-  app.post('/v1/auth/refresh', { onRequest: guardRefresh }, async (request, reply) => {
-    const token = readRefreshCookie(request.headers.cookie, config.CODEXIO_REFRESH_COOKIE_NAME);
-    const rotation =
-      token === undefined ? undefined : await rotateRefreshSession(pool, token, tokens);
-    if (rotation?.status === 'rotated') {
-      writeRefreshCookie(reply, config, rotation.refreshToken, rotation.maxAge);
-      return accessResponse(rotation.accessToken);
-    }
+  app.post(
+    '/v1/auth/refresh',
+    { config: configWithRateLimit, onRequest: guardRefresh },
+    async (request, reply) => {
+      const token = readRefreshCookie(request.headers.cookie, config.CODEXIO_REFRESH_COOKIE_NAME);
+      const rotation =
+        token === undefined ? undefined : await rotateRefreshSession(pool, token, tokens);
+      if (rotation?.status === 'rotated') {
+        writeRefreshCookie(reply, config, rotation.refreshToken, rotation.maxAge);
+        return accessResponse(rotation.accessToken);
+      }
 
-    writeRefreshCookie(reply, config, '', 0);
-    if (rotation?.status === 'reused') {
-      request.log.warn('auth.refresh.reused');
+      writeRefreshCookie(reply, config, '', 0);
+      if (rotation?.status === 'reused') {
+        request.log.warn('auth.refresh.reused');
+        return problem(request, reply, {
+          type: '/problems/refresh-reused',
+          title: 'Refresh token reused',
+          status: 401,
+          code: 'refresh_reused',
+          detail: 'The session has been revoked.',
+        });
+      }
       return problem(request, reply, {
-        type: '/problems/refresh-reused',
-        title: 'Refresh token reused',
+        type: '/problems/refresh-invalid',
+        title: 'Invalid refresh token',
         status: 401,
-        code: 'refresh_reused',
-        detail: 'The session has been revoked.',
+        code: 'refresh_invalid',
+        detail: 'A valid refresh token is required.',
       });
-    }
-    return problem(request, reply, {
-      type: '/problems/refresh-invalid',
-      title: 'Invalid refresh token',
-      status: 401,
-      code: 'refresh_invalid',
-      detail: 'A valid refresh token is required.',
-    });
-  });
+    },
+  );
 
-  app.post('/v1/auth/logout', { onRequest: guardRefresh }, async (request, reply) => {
-    const token = readRefreshCookie(request.headers.cookie, config.CODEXIO_REFRESH_COOKIE_NAME);
-    if (token !== undefined) {
-      await endRefreshSession(pool, token);
-    }
-    writeRefreshCookie(reply, config, '', 0);
-    return reply.code(204).send();
-  });
+  app.post(
+    '/v1/auth/logout',
+    { config: configWithRateLimit, onRequest: guardRefresh },
+    async (request, reply) => {
+      const token = readRefreshCookie(request.headers.cookie, config.CODEXIO_REFRESH_COOKIE_NAME);
+      if (token !== undefined) {
+        await endRefreshSession(pool, token);
+      }
+      writeRefreshCookie(reply, config, '', 0);
+      return reply.code(204).send();
+    },
+  );
 
   app.get('/.well-known/jwks.json', async (_request, reply) => {
     reply.header('Cache-Control', 'public, max-age=300');

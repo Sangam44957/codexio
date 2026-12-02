@@ -24,6 +24,7 @@ export const envSchema = z
     [envKey('NODE_ENV')]: z.enum(['development', 'test', 'production']).default('development'),
     [envKey('HOST')]: z.string().min(1).default('0.0.0.0'),
     [envKey('PORT')]: z.coerce.number().int().min(1).max(65_535).default(3000),
+    [envKey('AUTH_RATE_LIMIT_IP_PER_MINUTE')]: z.coerce.number().int().min(1).max(1000).default(20),
     [envKey('DATABASE_URL')]: postgresUrl,
     [envKey('REFRESH_TOKEN_TTL_SECONDS')]: z.coerce
       .number()
