@@ -26,8 +26,8 @@
 | Field | Value |
 |---|---|
 | Current phase | 1 — Walking skeleton (auth & rooms) |
-| Current step | 1.4 |
-| Last green commit | a7c6a15 |
+| Current step | 1.5 |
+| Last green commit | b502a52 |
 | Open ADRs | ADR-0006 (token model) — due by step 1.8 |
 | Blockers | — |
 
@@ -1138,8 +1138,8 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 1.1 | `packages/config`: Zod env loader | Boot fails with a clear message when `CODEXIO_DATABASE_URL` is missing | ☑ |
 | 1.2 | `packages/logger`: pino JSON + redaction | Log shows `service`, `request_id`; password field is redacted | ☑ |
 | 1.3 | `apps/api`: Fastify hello, `/healthz`, graceful shutdown | `curl` returns 200; SIGTERM drains in-flight requests | ☑ |
-| 1.4 | Compose: Postgres + api; `/readyz` checks DB | Stopping Postgres makes `/readyz` return 503 | ◐ |
-| 1.5 | Migration runner + `users` migration (up/down) | `\d api.users` shows constraints; down then up works | ☐ |
+| 1.4 | Compose: Postgres + api; `/readyz` checks DB | Stopping Postgres makes `/readyz` return 503 | ☑ |
+| 1.5 | Migration runner + `users` migration (up/down) | `\d api.users` shows constraints; down then up works | ◐ |
 | 1.6 | `POST /v1/auth/register` (Zod strict, argon2id, unique email) | Duplicate → 409 problem+json; DB holds hash, never the password; SQL-injection payload stored literally | ☐ |
 | 1.7 | Login + EdDSA access JWT + JWKS endpoint | Token verifies against JWKS; expired token → 401 | ☐ |
 | 1.8 | Refresh rotation + reuse detection | Replaying an old refresh token revokes the whole family | ☐ |
@@ -1410,3 +1410,4 @@ Status legend: ☐ not started · ◐ in progress · ☑ done
 | 2026-12-01 | 0.14 | Step 1.2: `@codexio/logger` pino JSON logger with `service`/`request_id` fields and redaction of passwords, tokens, cookies and source |
 | 2026-12-01 | 0.15 | Steps 1.0–1.2 merged (PRs #18, #19, #20); tracker synced and duplicate 1.2 row removed. Step 1.3: `apps/api` Fastify hello + `/healthz` with request IDs and graceful SIGTERM shutdown |
 | 2026-12-01 | 0.16 | Step 1.4: Compose Postgres + api, `/readyz` DB probe with 503 problem+json; pool error listener prevents crashes when Postgres stops |
+| 2026-12-02 | 0.17 | Step 1.5: plain-SQL up/down migration runner, tracking in `public.codexio_schema_migrations`, migrations 0001 (citext/schema) and 0002 (`api.users`) with verified down → up cycle |
