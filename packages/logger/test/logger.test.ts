@@ -51,6 +51,7 @@ describe('createLogger', () => {
       {
         body: { password: 'hunter2', access_token: 'tok-abc' },
         req: { headers: { cookie: 'session=xyz' } },
+        res: { headers: { 'set-cookie': ['codexio_refresh=secret'] } },
         run: { source: 'print(1)' },
       },
       'request',
@@ -60,6 +61,7 @@ describe('createLogger', () => {
     expect(line).not.toContain('hunter2');
     expect(line).not.toContain('tok-abc');
     expect(line).not.toContain('session=xyz');
+    expect(line).not.toContain('codexio_refresh=secret');
     expect(line).not.toContain('print(1)');
     expect(line).toContain(REDACTED);
   });

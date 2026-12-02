@@ -107,9 +107,49 @@ describe('access tokens', () => {
 });
 
 describe('auth routes', () => {
+  it('limits auth writes per client and route before database work', async () => {
+    const { pool, query } = fakePool();
+    const app = buildApp({
+      env: { ...env, CODEXIO_AUTH_RATE_LIMIT_IP_PER_MINUTE: 1 },
+      logger: createLogger({ level: 'silent' }),
+      pool,
+    });
+    try {
+      for (const path of ['register', 'login', 'refresh', 'logout']) {
+        const request = {
+          method: 'POST' as const,
+          url: '/v1/auth/' + path,
+          headers: { 'x-codexio-csrf': '1' },
+        };
+        const first = await app.inject(request);
+        expect(first.statusCode).not.toBe(429);
+        const limited = await app.inject({
+          ...request,
+          headers: {
+            ...request.headers,
+            'x-forwarded-for': '192.0.2.2',
+            cookie: 'codexio_refresh=' + 'a'.repeat(43),
+          },
+        });
+        expect(limited.statusCode).toBe(429);
+        expect(limited.json()).toMatchObject({ code: 'rate_limited', status: 429 });
+        expect(limited.headers['content-type']).toContain('application/problem+json');
+        expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
+        const other = await app.inject({ ...request, remoteAddress: '192.0.2.3' });
+        expect(other.statusCode).toBe(first.statusCode);
+      }
+      expect(query).not.toHaveBeenCalled();
+      expect((await app.inject('/healthz')).statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('logs in and returns an access token that verifies through JWKS', async () => {
     const { pool, query } = fakePool();
-    query.mockResolvedValueOnce({ rows: [user] });
+    query
+      .mockResolvedValueOnce({ rows: [user] })
+      .mockResolvedValueOnce({ rows: [{ family_id: 'id' }] });
     const tokens = createAccessTokenService();
     const app = testApp(pool, tokens);
 
@@ -120,6 +160,10 @@ describe('auth routes', () => {
     });
 
     expect(login.statusCode).toBe(200);
+    expect(login.headers['cache-control']).toBe('no-store');
+    expect(login.headers['set-cookie']).toMatch(
+      /^codexio_refresh=[\w-]{43}; .*HttpOnly; SameSite=Strict; Secure$/,
+    );
     const body = login.json<{
       access_token: string;
       token_type: string;

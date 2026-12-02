@@ -2,6 +2,7 @@ import type { Server } from 'node:http';
 
 import { loadEnv, type Env } from '@codexio/config';
 import { createLogger, type Logger } from '@codexio/logger';
+import rateLimit from '@fastify/rate-limit';
 import Fastify, { LogController, type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 
@@ -42,7 +43,14 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   }
   const ready = check ?? createDbCheck(pool);
   const tokens = options.tokens ?? createAccessTokenService();
-  registerAuthRoutes(app, pool, tokens);
+  void app.register(async (auth) => {
+    await auth.register(rateLimit, {
+      global: false,
+      max: env.CODEXIO_AUTH_RATE_LIMIT_IP_PER_MINUTE,
+      timeWindow: '1 minute',
+    });
+    registerAuthRoutes(auth, pool, tokens, env);
+  });
 
   app.get('/', () => ({ hello: 'codexio' }));
   app.get('/healthz', () => ({ status: 'ok' }));

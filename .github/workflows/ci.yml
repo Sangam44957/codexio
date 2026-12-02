@@ -62,4 +62,19 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      - name: Run tests with PostgreSQL
+        env:
+          PGUSER: ${{ secrets.CI_POSTGRES_USER }}
+          PGPASSWORD: ${{ secrets.CI_POSTGRES_PASSWORD }}
+          TEST_DATABASE_URL: postgres://127.0.0.1:5432/codexio_test
+        run: |
+          # Fork and Dependabot PRs can run with fresh, job-local credentials.
+          export PGUSER="${PGUSER:-ci_$(openssl rand -hex 8)}"
+          export PGPASSWORD="${PGPASSWORD:-$(openssl rand -hex 32)}"
+          export POSTGRES_USER="$PGUSER" POSTGRES_PASSWORD="$PGPASSWORD"
+          docker run --detach --name ci-postgres --publish 127.0.0.1:5432:5432 \
+            --env POSTGRES_USER --env POSTGRES_PASSWORD --env POSTGRES_DB=codexio_test \
+            postgres:16-alpine
+          trap 'docker rm -f ci-postgres >/dev/null' EXIT
+          timeout 60 bash -c 'until docker exec ci-postgres pg_isready -h 127.0.0.1 -U "$PGUSER" -d codexio_test; do sleep 1; done'
+          pnpm test
