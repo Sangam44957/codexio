@@ -6,6 +6,7 @@ import Fastify, { LogController, type FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 
 import { createDbCheck, createDbPool, type DbCheck } from './db.js';
+import { createAccessTokenService, type AccessTokenService } from './infrastructure/jwt.js';
 import { registerAuthRoutes } from './transport/http/auth.js';
 
 export interface AppOptions {
@@ -13,6 +14,7 @@ export interface AppOptions {
   readonly logger?: Logger;
   readonly dbCheck?: DbCheck;
   readonly pool?: Pool;
+  readonly tokens?: AccessTokenService;
 }
 
 /**
@@ -39,7 +41,8 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     pool = p;
   }
   const ready = check ?? createDbCheck(pool);
-  registerAuthRoutes(app, pool);
+  const tokens = options.tokens ?? createAccessTokenService();
+  registerAuthRoutes(app, pool, tokens);
 
   app.get('/', () => ({ hello: 'codexio' }));
   app.get('/healthz', () => ({ status: 'ok' }));
